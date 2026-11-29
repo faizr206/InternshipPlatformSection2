@@ -50,9 +50,11 @@ OpenRouter key; without it the assistant quotes approved answers only.
 ```bash
 cd backend && uv run pytest
 cd frontend && npm run typecheck && npm test && npm run build
+cd frontend && npx playwright install chromium && npm run e2e   # browser journeys + accessibility (needs uv)
 ```
 
-CI runs both on every push and pull request.
+CI runs all three (backend, frontend, e2e) on every push and pull request. The data dictionary for every
+module is [docs/data-dictionary.md](docs/data-dictionary.md).
 
 ## Layout
 
@@ -81,4 +83,4 @@ Details and open tasks: [docs/PLAN.md](docs/PLAN.md).
 | 5. Live handoffs + one co-op assistant + home endpoints | Done |
 | 6. Frontend shell + design system | Done |
 | 7. Frontend screens per module | First pass done (every page works on the real API) |
-| 8. End-to-end tests, demo script, data dictionary v4 | Planned |
+| 8. End-to-end tests, data dictionary v4, accessibility | Done (demo script and deployment still open) |

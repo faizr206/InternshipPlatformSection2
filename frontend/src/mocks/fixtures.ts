@@ -219,9 +219,9 @@ const ALL_EVENTS: (E & { scenario: Scenario })[] = [
   { scenario: "fresh", at: "2026-11-10T09:12:00", actor: "Maya", role: "reviewer", action: "reviewed SQL evidence for Layla", ref: "E-SQL-01", owner: "P01", student_id: "COOP-B001" },
   { scenario: "fresh", at: "2026-11-11T10:30:00", actor: "Layla Hassan", role: "student", action: "submitted profile v2", ref: "PRF-B001", owner: "P01", student_id: "COOP-B001" },
   { scenario: "fresh", at: "2026-11-14T13:05:00", actor: "Emirates Group", role: "employer", action: "resubmitted Aviation Analytics Intern", ref: "OP-028 v2", owner: "P02" },
-  { scenario: "fresh", at: "2026-11-17T08:40:00", actor: "Dr. Salma (coordinator)", role: "coordinator", action: "approved and published", ref: "OP-028", owner: "P03" },
+  { scenario: "fresh", at: "2026-11-17T08:40:00", actor: "Sara Al Hammadi (coordinator)", role: "coordinator", action: "approved and published", ref: "OP-028", owner: "P03" },
   { scenario: "fresh", at: "2026-11-18T11:22:00", actor: "Gulf Health Data Office", role: "employer", action: "submitted Health Data Intern", ref: "OP-039", owner: "P02" },
-  { scenario: "fresh", at: "2026-11-20T15:10:00", actor: "Dr. Salma (coordinator)", role: "coordinator", action: "closed listing (filled)", ref: "OP-036", owner: "P03" },
+  { scenario: "fresh", at: "2026-11-20T15:10:00", actor: "Sara Al Hammadi (coordinator)", role: "coordinator", action: "closed listing (filled)", ref: "OP-036", owner: "P03" },
   { scenario: "fresh", at: "2026-11-23T09:00:00", actor: "Matching engine", role: "system", action: "recommended 3 listings to Layla · Jira gap", ref: "REC-7F3A2C91", owner: "P05", student_id: "COOP-B001" },
   { scenario: "fresh", at: "2026-11-23T09:01:00", actor: "Matching engine", role: "system", action: "sent skill gap to preparation", ref: "GAP-0001", owner: "P05", student_id: "COOP-B001" },
   { scenario: "reviewed", at: "2026-11-24T10:15:00", actor: "Layla Hassan", role: "student", action: "applied to Aviation Analytics Intern", ref: "APP-0028", owner: "P04", student_id: "COOP-B001" },
@@ -230,12 +230,12 @@ const ALL_EVENTS: (E & { scenario: Scenario })[] = [
   { scenario: "reviewed", at: "2026-11-27T14:00:00", actor: "Maya", role: "reviewer", action: "marked Jira demonstrated → profile v3", ref: "GAP-0001", owner: "P06", student_id: "COOP-B001" },
   { scenario: "reviewed", at: "2026-11-27T14:01:00", actor: "Matching engine", role: "system", action: "re-ran matching · gap closed", ref: "REC-7F3A2C91", owner: "P05", student_id: "COOP-B001" },
   { scenario: "reviewed", at: "2026-11-28T11:20:00", actor: "Layla Hassan", role: "student", action: "accepted offer from Emirates Group", ref: "APP-0028", owner: "P04", student_id: "COOP-B001" },
-  { scenario: "midpoint", at: "2026-12-02T10:00:00", actor: "Dr. Salma (coordinator)", role: "coordinator", action: "confirmed placement", ref: "PL-0001", owner: "P04", student_id: "COOP-B001" },
+  { scenario: "midpoint", at: "2026-12-02T10:00:00", actor: "Sara Al Hammadi (coordinator)", role: "coordinator", action: "confirmed placement", ref: "PL-0001", owner: "P04", student_id: "COOP-B001" },
   { scenario: "midpoint", at: "2027-01-28T12:00:00", actor: "R. Khan (supervisor)", role: "supervisor", action: "signed learning agreement", ref: "PL-0001", owner: "P07", student_id: "COOP-B001" },
   { scenario: "midpoint", at: "2027-03-12T17:30:00", actor: "Layla Hassan", role: "student", action: "submitted logbook week 6", ref: "PL-0001", owner: "P07", student_id: "COOP-B001" },
   { scenario: "midpoint", at: "2027-03-15T09:00:00", actor: "System", role: "system", action: "flagged Mei's week 9 logbook overdue", ref: "PL-0003", owner: "P07", student_id: "COOP-B003" },
   { scenario: "end", at: "2027-05-30T15:00:00", actor: "R. Khan (supervisor)", role: "supervisor", action: "submitted employer feedback", ref: "PL-0001", owner: "P07", student_id: "COOP-B001" },
-  { scenario: "end", at: "2027-06-03T10:30:00", actor: "Dr. Omar (advisor)", role: "advisor", action: "submitted final review · 4/5 outcomes achieved", ref: "PL-0001", owner: "P07", student_id: "COOP-B001" },
+  { scenario: "end", at: "2027-06-03T10:30:00", actor: "Dr. Ahmed Youssef (advisor)", role: "advisor", action: "submitted final review · 4/5 outcomes achieved", ref: "PL-0001", owner: "P07", student_id: "COOP-B001" },
 ];
 
 export function eventsFor(scenario: Scenario, studentId?: string, limit = 12): ActivityEvent[] {

@@ -24,7 +24,7 @@ function Chain({ steps }: { steps: ChainStep[] }) {
             {s.reached && <Check className="h-3.5 w-3.5 text-ok" aria-hidden />}{s.label}
             <span className="sr-only">{s.reached ? "(done)" : s.blocked ? "(needs action)" : s.current ? "(current step)" : ""}</span>
           </div>
-          <div className="text-muted">{s.detail}</div>
+          <div className="text-ink/80">{s.detail}</div>
         </li>
       ))}
     </ol>
@@ -114,7 +114,7 @@ function JiraBoard({ task }: { task: string }) {
                   <div className="font-mono text-[11px] text-muted">{it.key}</div>
                   <div className="font-medium">{it.summary}</div>
                   <NativeSelect aria-label={`Owner of ${it.key}`} className="mt-2 h-8 text-[12.5px]" value={it.assignee}
-                    onChange={(e) => action.run(() => p06.assign(studentId, it.key, e.target.value))}>
+                    onChange={(e) => { const who = e.target.value; action.run(() => p06.assign(studentId, it.key, who), `${it.key} owner: ${who || "unassigned"}`); }}>
                     <option value="">Unassigned</option>{people.map((p) => <option key={p}>{p}</option>)}
                   </NativeSelect>
                   <div className="mt-2 flex gap-1.5">
@@ -245,12 +245,12 @@ function StaffGaps() {
       )}
       <Section title="All skill gaps">
         {!gaps.data ? <Loading /> : gaps.data.length === 0 ? <p className="text-[13px] text-muted">No gaps yet.</p> : (
-          <table className="w-full text-left text-[13px]">
+          <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Table (scrolls sideways on small screens)"><table className="w-full min-w-[560px] text-left text-[13px]">
             <thead className="text-[11.5px] tracking-wide text-muted uppercase"><tr><th className="py-1.5">Gap</th><th>Student</th><th>Skill</th><th>Source</th><th>Reason</th><th>Status</th></tr></thead>
             <tbody>{gaps.data.map((g) => (
               <tr key={g.gap_id} className="border-t border-line"><td className="py-2 font-mono text-[12px]">{g.gap_id}</td><td>{g.display_name}</td><td>{g.skill_name}</td><td>{g.source}</td><td>{g.reason}</td><td><StatusBadge status={g.status} /></td></tr>
             ))}</tbody>
-          </table>
+          </table></div>
         )}
       </Section>
     </div>

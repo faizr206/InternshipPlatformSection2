@@ -142,6 +142,38 @@ def resubmit(conn, opportunity_id: str, body, actor_name: str) -> dict:
     return new
 
 
+MATERIAL_FIELDS = ("employer_name", "title", "description", "sector", "location", "work_mode", "start_date",
+                   "end_date", "duration", "required_skills", "desirable_skills", "supervisor_name", "supervisor_contact")
+
+
+def revise_published(conn, opportunity_id: str, body, actor_name: str) -> dict:
+    """Binder P03: material employer revisions to a published listing go back for review. The published version is
+    archived untouched; the revision becomes the next version, unpublished and pending, so students see the listing
+    again only after the coordinator approves and publishes it. Existing applications keep the version they used."""
+    opp = load_listing(conn, opportunity_id)
+    if opp.get("publication_status") != "published" or opp.get("listing_status") != "open":
+        raise HTTPException(409, "Only a published, open listing can be revised this way. Returned listings are "
+                                 "resubmitted; closed listings cannot change.")
+    values = read_listing_input(body)
+    if all(values.get(f) == opp.get(f) for f in MATERIAL_FIELDS):
+        raise HTTPException(409, "Nothing changed, so there is nothing to send for review.")
+    conn.execute("INSERT INTO listing_versions (opportunity_id, version, data, archived_at) VALUES (?,?,?,?)",
+                 (opportunity_id, opp["version"], json.dumps(opp), now()))
+    new = {**opp, **values,
+           "version": int(opp.get("version") or 1) + 1,
+           "submission_version": int(opp.get("submission_version") or 1) + 1,
+           "publication_status": "unpublished", "listing_status": "open", "review_status": "pending",
+           "submitted_at": now(), "revision_of_published": opp["version"]}
+    for field in ("review_reason", "reviewed_at", "reviewed_by", "published_at", "published_by"):
+        new.pop(field, None)
+    save_listing(conn, new)
+    changed = [f for f in MATERIAL_FIELDS if values.get(f) != opp.get(f)]
+    log_event(conn, "P02", "employer", actor_name, "opportunity_revised",
+              f"Employer HR revised published “{opp['title']}” ({', '.join(changed)}); version {new['version']} "
+              "is back in review and hidden from students until published", opportunity_id)
+    return new
+
+
 def versions(conn, opportunity_id: str) -> list[dict]:
     """Earlier versions, oldest first, then the current one."""
     load_listing(conn, opportunity_id)

@@ -19,7 +19,7 @@ import {
 import { roleLabel, useDemo } from "@/context/DemoContext";
 import { cn } from "@/lib/cn";
 import { formatDate, formatDateTime, formatShort } from "@/lib/format";
-import { PERSONAS } from "@/lib/personas";
+import { usePersona } from "@/lib/personas";
 
 function Hero() {
   const { role, studentId } = useDemo();
@@ -28,7 +28,8 @@ function Hero() {
   const { data: todos } = useTodos({ role, student_id: studentId });
   const { data: journey } = useJourney(studentId);
   const student = students?.find((s) => s.student_id === studentId);
-  const name = role === "student" ? student?.display_name.split(" ")[0] ?? "" : PERSONAS[role].name;
+  const persona = usePersona(role === "student" ? "coordinator" : role);
+  const name = role === "student" ? student?.display_name.split(" ")[0] ?? "" : persona.name;
   const high = todos?.filter((t) => t.priority === "high").length ?? 0;
   const done = journey?.stages.filter((s) => s.status === "done").length ?? 0;
   const total = journey?.stages.length ?? 7;

@@ -7,16 +7,18 @@ import { DemoProvider } from "@/context/DemoContext";
 import { NAV_ITEMS } from "@/lib/nav";
 import Home from "@/pages/Home";
 import ModulePage from "@/pages/ModulePage";
-import ApplicationsPage from "@/pages/modules/ApplicationsPage";
-import AssistantPage from "@/pages/modules/AssistantPage";
-import MatchingPage from "@/pages/modules/MatchingPage";
-import OpportunitiesPage from "@/pages/modules/OpportunitiesPage";
-import PlacementPage from "@/pages/modules/PlacementPage";
-import PreparationPage from "@/pages/modules/PreparationPage";
-import ProfilePage from "@/pages/modules/ProfilePage";
-import RecordsPage from "@/pages/modules/RecordsPage";
 import type { NavKey } from "@/api/types";
-import type { ComponentType } from "react";
+import { lazy, type ComponentType } from "react";
+
+// Each module page is its own chunk, loaded when first opened (keeps the first load small).
+const ApplicationsPage = lazy(() => import("@/pages/modules/ApplicationsPage"));
+const AssistantPage = lazy(() => import("@/pages/modules/AssistantPage"));
+const MatchingPage = lazy(() => import("@/pages/modules/MatchingPage"));
+const OpportunitiesPage = lazy(() => import("@/pages/modules/OpportunitiesPage"));
+const PlacementPage = lazy(() => import("@/pages/modules/PlacementPage"));
+const PreparationPage = lazy(() => import("@/pages/modules/PreparationPage"));
+const ProfilePage = lazy(() => import("@/pages/modules/ProfilePage"));
+const RecordsPage = lazy(() => import("@/pages/modules/RecordsPage"));
 
 /** The real page for each nav item; ModulePage guards access for roles that don't see the item. */
 const PAGES: Partial<Record<NavKey, ComponentType>> = {

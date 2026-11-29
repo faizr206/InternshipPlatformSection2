@@ -48,10 +48,11 @@ cd backend && uv run uvicorn app.main:app --reload     # API docs at http://127.
 cd frontend && npm install && npm run dev               # real backend via the /api proxy (start it first)
 cd frontend && VITE_USE_MOCKS=true npm run dev          # in-memory mock API, no backend
 cd frontend && npm run typecheck && npm test && npm run build
+cd frontend && npm run e2e                               # Playwright journeys + axe at 375px (run npm run build first)
 ```
 
-CI (`.github/workflows/ci.yml`) runs the backend tests and the frontend typecheck/test/build on
-every push and PR. **Both must be green before merging.**
+CI (`.github/workflows/ci.yml`) runs the backend tests, the frontend typecheck/test/build and the Playwright
+e2e + accessibility suite on every push and PR. **All three must be green before merging.**
 
 ## Rules for every change
 
@@ -73,8 +74,8 @@ one is a bug even if tests pass.
    Wrong role → 403 with a clear message.
 4. **Log what happened.** Call `log_event(conn, module, actor_role, actor_name, action, text, ref)` on
    every state change so the activity feed (`GET /api/events`) shows who did what to which record.
-5. **snake_case field names** from the shared data dictionary (`legacy/p04-p05-coop/docs/data-dictionary.md`,
-   v3; becomes `docs/data-dictionary.md` v4). Shared skill IDs only: `SK-JIRA, SK-SQL, SK-VIZ, SK-PY,
+5. **snake_case field names** from the shared data dictionary, [`docs/data-dictionary.md`](docs/data-dictionary.md) (v4).
+   Update it in the same PR when you add or change a record, status or handoff. Shared skill IDs only: `SK-JIRA, SK-SQL, SK-VIZ, SK-PY,
    SK-EXCEL, SK-FIGMA, SK-COMM, SK-DMKT` (`app/seed/fixtures/skills.json`).
 6. **Privacy:** `supervisor_name` / `supervisor_contact` never reach a student view
    (`core.student_view`). No real personal data, ever.
@@ -92,6 +93,10 @@ one is a bug even if tests pass.
     for the assistant goes in `backend/.env` (see `backend/.env.example`). Tests must never call the real model.
 
 ## Gotchas
+
+- **Accessibility is tested.** `e2e/accessibility.spec.ts` fails on serious axe findings at 375px: give every
+  control a name that starts with its visible text, keep text on tinted backgrounds at `text-ink`, and wrap wide
+  tables in a focusable `overflow-x-auto` region.
 
 - **Demo date:** P06/P07 business dates (log dates, due dates, overdue, review periods) use `core.today(conn)`,
   the demo clock set by `PUT /api/demo/today` or a scenario, not the real date. Audit timestamps use `now()`.

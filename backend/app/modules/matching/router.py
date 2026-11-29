@@ -380,3 +380,12 @@ def list_skill_gaps(student_id: str):
 @router.get("/api/p06/activities")
 def list_p06_activities():
     return list(db.p06_activities().values())
+
+
+# --- P05-08: baseline evaluation against a coordinator-labelled test set ---
+@router.get("/api/p05/evaluation")
+def baseline_evaluation():
+    """Rules baseline vs AI relevance ranking on the labelled test set (app/seed/p05). Deterministic and read-only:
+    it uses the fixture students and listings, not the live database."""
+    from app.modules.matching.evaluation import evaluate
+    return evaluate()

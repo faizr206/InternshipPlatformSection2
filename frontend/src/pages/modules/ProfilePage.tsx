@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { History, Pencil, UserRound } from "lucide-react";
+import { Download, History, Pencil, UserRound } from "lucide-react";
 import { useEffect, useState } from "react";
 import { p01 } from "@/api/modules";
 import { Field, Input, InlineForm, KeyValues, Loading, Notice, Section, SkillChip, StatusBadge, TextArea, Timeline, fmtDate, useAction, useSkillNames } from "@/components/kit";
@@ -79,7 +79,13 @@ export default function ProfilePage() {
         )}
       </div>
 
-      <Section icon={<History className="h-4 w-4" />} title="Version history" subtitle="Earlier versions are never edited">
+      <Section icon={<History className="h-4 w-4" />} title="Version history" subtitle="Earlier versions are never edited"
+        action={<Button size="sm" onClick={() => action.run(async () => {
+          const data = await p01.exportProfile(studentId);
+          const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+          Object.assign(document.createElement("a"), { href: url, download: `profile-${studentId}-v${profile.profile_version}.json` }).click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }, "Profile exported")}><Download className="h-3.5 w-3.5" />Export</Button>}>
         {versions.data ? (
           <Timeline items={[...versions.data].reverse().map((v) => ({
             title: <>v{v.profile_version} {v.profile_version === profile.profile_version && <StatusBadge status="submitted" className="ml-1" />}</>,
