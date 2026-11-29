@@ -111,4 +111,41 @@ describe("Opportunities (P02)", () => {
     expect(within(card).getByText(/sends it back to the coordinator as version 2/)).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Send version 2 for review" })).toBeInTheDocument();
   });
+
+  it("shows demo listings and real live jobs in separate tabs; live jobs link out and cannot be applied to here", async () => {
+    as("student");
+    vi.spyOn(modules.listings, "open").mockResolvedValue([listing("OP-028", { title: "Network Planning Intern" })]);
+    vi.spyOn(modules.p01, "state").mockResolvedValue({
+      student_id: "COOP-B001", status: "submitted", draft: null, review: null,
+      profile: { student_id: "COOP-B001", display_name: "Layla Hassan", profile_version: 2, interests: [], availability_start: null, availability_end: null,
+        skills: [{ skill_id: "SK-SQL", evidence_status: "reviewed" }] },
+    });
+    const job = (id: string, source: string, title: string): modules.LiveJob => ({
+      opportunity_id: id, title, employer_name: "Acme", location: "Worldwide", work_mode: "remote", job_type: "internship",
+      description: "Write SQL and Python.", mentioned_skills: ["SK-SQL", "SK-PY"], external: true, source,
+      source_url: `https://remotive.com/remote-jobs/${id}`, published_at: "2026-11-20", salary: "",
+    });
+    vi.spyOn(modules.listings, "live").mockResolvedValue({
+      jobs: [job("REM-1", "Remotive", "Data Analyst Intern"), job("ARB-2", "Arbeitnow", "Junior Data Engineer")],
+      status: "stale", fetched_at: "2026-11-29T08:00:00Z", message: "The live feed is temporarily unavailable. Try again later.",
+      sources: [{ source: "Remotive", status: "current", fetched_at: "2026-11-29T08:00:00Z", job_count: 1 },
+        { source: "Arbeitnow", status: "stale", fetched_at: "2026-11-29T02:00:00Z", job_count: 1 }],
+    });
+    renderApp("/opportunities");
+    expect(await screen.findByText("Network Planning Intern")).toBeInTheDocument();
+    expect(screen.queryByText("Data Analyst Intern")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Live jobs" }));
+    const card = (await screen.findByText("Data Analyst Intern")).closest("div.rounded-card") as HTMLElement;
+    expect(within(card).getByText("Live job · Remotive")).toBeInTheDocument();
+    expect(within(card).getByRole("link", { name: /Apply on Remotive/ })).toHaveAttribute("href", "https://remotive.com/remote-jobs/REM-1");
+    expect(within(card).queryByRole("button", { name: "Apply" })).not.toBeInTheDocument();
+    expect(within(card).getByText("SQL · on your profile")).toBeInTheDocument();
+    expect(screen.getByText("Arbeitnow: 1 · stale")).toBeInTheDocument();
+    expect(screen.getByText(/temporarily unavailable/)).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText("Source"), "Arbeitnow");
+    expect(screen.queryByText("Data Analyst Intern")).not.toBeInTheDocument();
+    expect(screen.getByText("Junior Data Engineer")).toBeInTheDocument();
+  });
 });

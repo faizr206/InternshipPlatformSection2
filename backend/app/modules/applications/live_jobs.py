@@ -3,6 +3,7 @@ import hashlib
 from html import unescape
 import json
 import logging
+import os
 import re
 import threading
 from datetime import datetime, timezone
@@ -109,7 +110,16 @@ def provider_catalogue(source: str, feed_url: str) -> dict:
         return payload
 
 
+def enabled() -> bool:
+    """LIVE_JOBS=off keeps tests, CI and offline demos away from the public feeds."""
+    return os.environ.get("LIVE_JOBS", "on").strip().lower() not in {"off", "0", "false", "no"}
+
+
 def catalogue() -> dict:
+    if not enabled():
+        return {"jobs": [], "source": " + ".join(source for source, _ in FEEDS), "status": "off",
+                "fetched_at": None, "sources": [],
+                "message": "This server was started with LIVE_JOBS=off, so it does not contact the public job boards."}
     with ThreadPoolExecutor(max_workers=len(FEEDS)) as executor:
         feeds = list(executor.map(lambda feed: provider_catalogue(*feed), FEEDS))
     dates = [feed["fetched_at"] for feed in feeds if feed.get("fetched_at")]
@@ -120,4 +130,5 @@ def catalogue() -> dict:
         "fetched_at": min(dates) if dates else None,
         "sources": [{**{key: feed.get(key) for key in ("source", "status", "fetched_at")},
                      "job_count": len(feed["jobs"])} for feed in feeds],
+        "message": None,
     }

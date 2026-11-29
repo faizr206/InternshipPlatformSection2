@@ -20,6 +20,17 @@ export interface Listing {
   reviewed_by?: string | null; supervisor_name?: string | null; supervisor_contact?: string | null; status?: string;
   external?: boolean; source_url?: string;
 }
+/** A real posting from a public job board (P04 discovery only): never matched, applied to or placed here. */
+export interface LiveJob {
+  opportunity_id: string; title: string; employer_name: string; location: string; work_mode: string; job_type: string;
+  sector?: string; description: string; mentioned_skills: string[]; external: true; source: string; source_url: string;
+  published_at: string | null; salary: string;
+}
+export type FeedStatus = "current" | "stale" | "unavailable" | "off";
+export interface LiveCatalogue {
+  jobs: LiveJob[]; status: FeedStatus; fetched_at: string | null; message?: string | null;
+  sources: { source: string; status: FeedStatus; fetched_at: string | null; job_count: number }[];
+}
 export interface HistoryEvent { action: string; actor_role: string; actor_name: string; reason: string | null; next_action: string; created_at: string }
 export interface Application {
   application_id: string; student_id: string; student_name: string; profile_version: number; opportunity_id: string;
@@ -82,6 +93,7 @@ export const listings = {
   publish: (id: string) => post<Listing>(`/api/opportunities/${id}/publish`, act("coordinator")),
   close: (id: string, reason?: string) => post<Listing>(`/api/opportunities/${id}/close`, act("coordinator", { reason })),
   open: (q = "") => request<Listing[]>("/api/opportunities", { query: { q } }),
+  live: () => request<LiveCatalogue>("/api/external-opportunities"),
 };
 
 // ---------- P04 applications ----------
