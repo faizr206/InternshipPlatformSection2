@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { Building2, CalendarDays, ClipboardCheck, MapPin, Search, Send } from "lucide-react";
-import { useState } from "react";
-import { listings, p04, type Listing } from "@/api/modules";
+import { Building2, CalendarDays, ClipboardCheck, ExternalLink, Globe, MapPin, Search, Send } from "lucide-react";
+import { useMemo, useState } from "react";
+import { listings, p01, p04, type FeedStatus, type Listing, type LiveJob } from "@/api/modules";
 import { Field, Input, InlineForm, Loading, NativeSelect, Notice, Section, SkillChip, StatusBadge, TextArea, Timeline, fmtDate, useAction, useSkillNames } from "@/components/kit";
 import { Badge, Button, Card, EmptyState, OwnerChip, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
 import { useDemo } from "@/context/DemoContext";
@@ -47,6 +47,20 @@ function ListingCard({ o, children, names }: { o: Listing; children?: React.Reac
 
 // ---------------- Student (P04 discovery) ----------------
 function StudentCatalogue() {
+  const [tab, setTab] = useState("demo");
+  return (
+    <Tabs value={tab} onValueChange={setTab} className="space-y-4">
+      <TabsList>
+        <TabsTrigger value="demo">University listings (demo)</TabsTrigger>
+        <TabsTrigger value="live">Live jobs</TabsTrigger>
+      </TabsList>
+      <TabsContent value="demo"><DemoListings /></TabsContent>
+      <TabsContent value="live">{tab === "live" && <LiveJobs />}</TabsContent>
+    </Tabs>
+  );
+}
+
+function DemoListings() {
   const { studentId } = useDemo();
   const [q, setQ] = useState("");
   const open = useQuery({ queryKey: ["open-listings", q], queryFn: () => listings.open(q) });
@@ -62,7 +76,7 @@ function StudentCatalogue() {
           <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-muted" aria-hidden />
           <Input aria-label="Search opportunities" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search title or employer" className="pl-9" />
         </div>
-        <p className="text-[13px] text-muted">Only listings that are published and open (P03) are shown. See Matching for explained recommendations.</p>
+        <p className="text-[13px] text-muted">Synthetic listings that P03 has published and opened. You apply to these here, and Matching ranks them.</p>
       </div>
       {!open.data ? <Loading /> : open.data.length === 0 ? (
         <Card><EmptyState icon={<Building2 className="h-6 w-6" />} title="No open listings match" /></Card>
@@ -78,6 +92,115 @@ function StudentCatalogue() {
         </ListingCard>
       ))}
     </div>
+  );
+}
+
+const FEED_TONE: Record<FeedStatus, "ok" | "warn" | "bad" | "neutral"> = { current: "ok", stale: "warn", unavailable: "bad", off: "neutral" };
+const JOB_TYPES: Record<string, string> = { "full-time": "Full-time", "part-time": "Part-time", internship: "Internship", contract: "Contract", freelance: "Freelance", unknown: "Type not stated" };
+
+/** Real postings from public job boards: discovery only, apply on the provider's site (legacy P04/P05 business rules). */
+function LiveJobs() {
+  const { studentId } = useDemo();
+  const live = useQuery({ queryKey: ["live-jobs"], queryFn: listings.live, staleTime: 10 * 60_000 });
+  const profile = useQuery({ queryKey: ["p01", studentId], queryFn: () => p01.state(studentId) });
+  const { data: names } = useSkillNames();
+  const [q, setQ] = useState("");
+  const [source, setSource] = useState("");
+  const [type, setType] = useState("");
+  const mySkills = new Set((profile.data?.profile.skills ?? []).map((s) => s.skill_id));
+  const jobs = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    return (live.data?.jobs ?? []).filter((j) => (!source || j.source === source) && (!type || j.job_type === type)
+      && (!term || `${j.title} ${j.employer_name} ${j.location}`.toLowerCase().includes(term)));
+  }, [live.data, q, source, type]);
+
+  if (live.isPending) return <Loading />;
+  if (live.isError || !live.data) return <Notice tone="warn">Live jobs could not be loaded. University listings are not affected.</Notice>;
+  const data = live.data;
+  const types = [...new Set(data.jobs.map((j) => j.job_type))].sort();
+
+  return (
+    <div className="space-y-4">
+      <Notice tone="blue">
+        <strong>Real postings from public job boards.</strong> P03 has not reviewed them, so they are not matched, cannot be applied to here
+        and never become a placement. You apply on the provider's own site. Opening a link does not submit anything.
+      </Notice>
+      {data.status === "off" ? (
+        <Card><EmptyState icon={<Globe className="h-6 w-6" />} title="Live jobs are switched off">{data.message}</EmptyState></Card>
+      ) : (
+        <>
+          <div className="flex flex-wrap gap-2 text-[12px]" aria-label="Feed status">
+            {data.sources.map((f) => (
+              <Badge key={f.source} tone={FEED_TONE[f.status]} title={f.fetched_at ? `Fetched ${fmtDate(f.fetched_at)}` : "Never fetched"}>
+                {f.source}: {f.job_count} · {f.status}
+              </Badge>
+            ))}
+            {data.fetched_at && <span className="self-center text-muted">Oldest refresh {fmtDate(data.fetched_at)} · refreshed at most every 6 hours</span>}
+          </div>
+          {data.status !== "current" && data.message && <Notice tone="warn">{data.message}</Notice>}
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_180px_180px]">
+            <Field label="Search live jobs"><Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Title, company or location" /></Field>
+            <Field label="Source">
+              <NativeSelect value={source} onChange={(e) => setSource(e.target.value)}>
+                <option value="">All sources</option>
+                {data.sources.map((f) => <option key={f.source} value={f.source}>{f.source}</option>)}
+              </NativeSelect>
+            </Field>
+            <Field label="Job type">
+              <NativeSelect value={type} onChange={(e) => setType(e.target.value)}>
+                <option value="">All types</option>
+                {types.map((t) => <option key={t} value={t}>{JOB_TYPES[t] ?? t}</option>)}
+              </NativeSelect>
+            </Field>
+          </div>
+          <p className="text-[12.5px] text-muted">{jobs.length} of {data.jobs.length} live jobs</p>
+          {jobs.length === 0 ? (
+            <Card><EmptyState icon={<Globe className="h-6 w-6" />} title="No live jobs match" /></Card>
+          ) : jobs.map((j) => <LiveJobCard key={j.opportunity_id} j={j} mySkills={mySkills} names={names} />)}
+        </>
+      )}
+    </div>
+  );
+}
+
+function LiveJobCard({ j, mySkills, names }: { j: LiveJob; mySkills: Set<string>; names?: Record<string, string> }) {
+  const short = j.description.length > 320 ? `${j.description.slice(0, 320).trimEnd()}…` : j.description;
+  return (
+    <Card className="p-4">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-gold-50 text-gold-ink"><Globe className="h-5 w-5" aria-hidden /></div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[15px] font-semibold">{j.title}</h3>
+            <Badge tone="gold">Live job · {j.source}</Badge>
+            <span className="font-mono text-[11.5px] text-muted">{j.opportunity_id}</span>
+          </div>
+          <p className="text-[13px] text-muted">{j.employer_name}</p>
+          <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-muted">
+            <span className="inline-flex items-center gap-1"><MapPin className="h-3.5 w-3.5" aria-hidden />{j.location} · {j.work_mode}</span>
+            <span>{JOB_TYPES[j.job_type] ?? j.job_type}</span>
+            {j.salary && <span>Salary: {j.salary}</span>}
+            {j.published_at && <span>Posted {fmtDate(j.published_at)}</span>}
+          </div>
+          {short && <p className="mt-2 text-[13px] break-words text-ink/85">{short}</p>}
+          {j.mentioned_skills.length > 0 && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
+              <span className="text-muted">Mentions:</span>
+              {j.mentioned_skills.map((s) => (
+                <Badge key={s} tone={mySkills.has(s) ? "ok" : "neutral"}>{names?.[s] ?? s}{mySkills.has(s) ? " · on your profile" : ""}</Badge>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-line pt-3">
+        <a href={j.source_url} target="_blank" rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-[13px] font-medium text-blue hover:bg-blue-50">
+          Apply on {j.source}<ExternalLink className="h-3.5 w-3.5" aria-hidden /><span className="sr-only"> (opens in a new tab)</span>
+        </a>
+        <span className="text-[12px] text-muted">External: not tracked in Applications</span>
+      </div>
+    </Card>
   );
 }
 

@@ -175,6 +175,13 @@ All 19 stories were checked against their acceptance criteria in the combined ap
 - ✅ **P03 material revisions go back for review** (binder P03 scope): "Revise listing" on a published listing creates the next
   version in review; students see it again once it is published.
 
+- ✅ **Live jobs beside the demo listings** (ported from P04/P05): Opportunities now has two student tabs:
+  - **University listings (demo)**: the synthetic P03 listings, which can be applied to and matched.
+  - **Live jobs**: real postings from 5 public boards, labelled by source, with per-board feed status, search and
+    filters, and an "Apply on <provider>" link. These are discovery only: they are never matched, applied to here or
+    placed.
+  - `LIVE_JOBS=off` keeps tests and CI offline.
+
 ## Definition of done (every task)
 
 - Code in the owning module; rules from the legacy source kept or a deliberate change noted in the PR
@@ -186,7 +193,7 @@ All 19 stories were checked against their acceptance criteria in the combined ap
 ## Open questions (raise at Scrum of Scrums)
 
 - Who is the tiebreaker for shared changes to `core/`, `db.py` and `tokens.css`? (proposal: one rep per team must approve)
-- Keep the P04/P05 live job feeds (Remotive, Arbeitnow, Remote OK, Jobicy) in the integrated demo, or behind a toggle?
+- Live job feeds are on by default, with `LIVE_JOBS=off` as the toggle. Confirm the team is happy showing real postings in the demo.
 - Botpress chatbot: dropped in favour of the merged assistant. Confirm with P01–P03.
 - Assistant: P01–P03's approved answers on remote work and working abroad (FAQ-13, FAQ-14) now answer those
   questions, so they are no longer handed to the coordinator as waypoint did. Confirm both teams agree.

@@ -56,6 +56,8 @@ export async function mockFetch(input: string, init: RequestInit = {}): Promise<
   if (qp.has("role") && !ROLES.includes(role)) return json({ detail: `Unknown role ${role}` }, 422);
 
   if (method === "GET" && path === "/api/students") return json(students);
+  if (method === "GET" && path === "/api/external-opportunities")
+    return json({ jobs: [], status: "off", fetched_at: null, sources: [], message: "Live jobs are not available in the mock API." });
   if (method === "GET" && path === "/api/demo/settings") return json(state);
   if (method === "PUT" && path === "/api/demo/today") {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(body?.today ?? "")) return json({ detail: "today must be YYYY-MM-DD" }, 422);

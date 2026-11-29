@@ -94,6 +94,7 @@ def test_external_normalization_preserves_unknowns_and_safe_links():
 
 
 def test_live_feed_cache_stale_and_unavailable(client, monkeypatch):
+    monkeypatch.setenv("LIVE_JOBS", "on")
     calls = []
     def fetch(url, **kwargs):
         calls.append(1)
@@ -122,6 +123,33 @@ def test_live_feed_cache_stale_and_unavailable(client, monkeypatch):
     with db.connect() as conn:
         conn.execute("DELETE FROM external_job_cache")
     assert client.get("/api/external-opportunities").json()["status"] == "unavailable"
+
+
+def test_live_jobs_off_switch_never_calls_the_feeds(client, monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("the public feeds must not be called when LIVE_JOBS=off")
+    monkeypatch.setattr(live_jobs.httpx, "get", boom)
+    body = client.get("/api/external-opportunities").json()
+    assert body["status"] == "off" and body["jobs"] == [] and "LIVE_JOBS=off" in body["message"]
+    sources = client.get("/api/data-sources").json()
+    assert sources["live_jobs"]["mode"] == "off"
+    assert sources["listings"]["mode"] == "fixtures"
+
+
+def test_live_jobs_never_enter_platform_listings_or_applications(client, monkeypatch):
+    """Live jobs are discovery only: not in /api/opportunities, and they cannot be applied to here."""
+    monkeypatch.setenv("LIVE_JOBS", "on")
+    def fetch(url, **kwargs):
+        payload = {"jobs": [{"id": 7, "title": "Data Analyst Intern", "company_name": "Company",
+                             "url": "https://remotive.com/remote-jobs/data/intern-7"}]} if "remotive.com" in url else (
+            [] if "remoteok.com" in url else {"data": []} if "arbeitnow.com" in url else {"jobs": []})
+        return httpx.Response(200, request=httpx.Request("GET", url), json=payload)
+    monkeypatch.setattr(live_jobs.httpx, "get", fetch)
+    live = client.get("/api/external-opportunities").json()["jobs"]
+    assert [j["opportunity_id"] for j in live] == ["REM-7"] and live[0]["external"] is True
+    assert "REM-7" not in {o["opportunity_id"] for o in client.get("/api/opportunities").json()}
+    r = client.post("/api/applications", json={"student_id": "COOP-B001", "opportunity_id": "REM-7", "statement": "x"})
+    assert r.status_code in (400, 404, 409, 422)
 
 
 def test_old_database_receives_new_tables_and_keeps_applications(client):

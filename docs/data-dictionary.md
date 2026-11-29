@@ -105,6 +105,33 @@ Storage:
 - `listings` holds platform copies. A platform copy wins when its version is ≥ the seed's.
 - `listing_versions` holds archived versions; `listing_decisions` holds every decision.
 
+### External live job (owner P04/P05, discovery only)
+
+Real postings from public job boards (Canonical via Greenhouse, Remotive, Arbeitnow, Remote OK, Jobicy), from
+`GET /api/external-opportunities`. They appear only on the student's **Live jobs** tab, apart from the synthetic
+listings above.
+
+| Field | Meaning |
+|---|---|
+| `opportunity_id` | Provider prefix + provider id: `CAN-`, `REM-`, `ARB-`, `ROK-`, `JOB-`. Never an `OP-` id. |
+| `title`, `employer_name`, `location`, `work_mode`, `sector`, `description` | As the provider gives them (HTML stripped; `unknown` / "Location not specified" when missing). |
+| `job_type` | `full-time`, `part-time`, `internship`, `contract`, `freelance` or `unknown`. |
+| `mentioned_skills` | Shared skill IDs found in the description (`SK-PY`, `SK-SQL`, `SK-EXCEL`). A hint, not a requirement. |
+| `required_skills`, `desirable_skills` | Always empty: no one has reviewed the posting. |
+| `external` | Always `true`. |
+| `source`, `source_url` | Provider name and the HTTPS link on the provider's own host (checked against an allow-list). |
+| `published_at`, `salary`, `content_hash` | As given; hash of the description. |
+
+Feed envelope: `{jobs, status, fetched_at, message, sources: [{source, status, fetched_at, job_count}]}`.
+`status` is `current`, `stale` (last good copy kept after a failed refresh), `unavailable` or `off`.
+
+Rules (from `legacy/p04-p05-coop/docs/business-rules.md`):
+- Each board is refreshed at most every 6 hours (table `external_job_cache`).
+- Live jobs are never matched (P05), applied to, tracked in Applications or confirmed as a placement.
+- Students apply on the provider's site. Opening the link creates no record.
+- Samples are never labelled as live jobs.
+- `LIVE_JOBS=off` (set in tests and the e2e server) returns `status: "off"` without contacting any board.
+
 ## P04 Application (owner P04/P05)
 
 | Field | Meaning |

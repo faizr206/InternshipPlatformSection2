@@ -19,7 +19,7 @@ export default defineConfig({
   webServer: {
     command: `rm -f ../backend/e2e.db && uv run --directory ../backend uvicorn app.main:app --port ${PORT}`,
     url: `http://127.0.0.1:${PORT}/api/health`,
-    env: { APP_DB: "e2e.db", DATA_SOURCE: "p01p03", OPENROUTER_API_KEY: "" },
+    env: { APP_DB: "e2e.db", DATA_SOURCE: "p01p03", OPENROUTER_API_KEY: "", LIVE_JOBS: "off" },
     reuseExistingServer: false,
     timeout: 120_000,
   },
