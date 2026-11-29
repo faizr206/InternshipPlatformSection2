@@ -48,6 +48,16 @@ def resubmit_opportunity(opportunity_id: str, body: ListingIn):
                                                     (body.actor_name or DEFAULT_HR).strip()))
 
 
+@router.post("/api/submissions/{opportunity_id}/revise", status_code=201)
+def revise_published_listing(opportunity_id: str, body: ListingIn):
+    """Change a published listing: the change goes back to the coordinator for review as a new version."""
+    require_role(body.actor_role, "employer", "revise an opportunity")
+    with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        return service.with_status(service.revise_published(conn, opportunity_id, body,
+                                                            (body.actor_name or DEFAULT_HR).strip()))
+
+
 @router.get("/api/submissions")
 def list_submissions(status: str = ""):
     """Every listing with its review status (employer workspace and coordinator queue).

@@ -158,11 +158,22 @@ function EmployerView() {
       <TabsContent value="mine" className="space-y-3">
         {!all.data ? <Loading /> : own.map((o) => (
           <ListingCard key={o.opportunity_id} o={o} names={names}>
-            {o.status === "Returned for revision" && (revising === o.opportunity_id ? (
-              <ListingForm initial={{ ...EMPTY, ...Object.fromEntries(Object.entries(o).filter(([, x]) => x !== null)), organization_name: o.employer_name } as typeof EMPTY}
-                submitLabel={`Resubmit as version ${o.version + 1}`} pending={action.pending}
-                onSubmit={(v) => action.run(() => listings.resubmit(o.opportunity_id, v), "Resubmitted as a new version", () => setRevising(null))} />
-            ) : <Button variant="primary" size="sm" onClick={() => setRevising(o.opportunity_id)}>Revise and resubmit</Button>)}
+            {(o.status === "Returned for revision" || o.status === "Published") && (revising === o.opportunity_id ? (
+              <div className="space-y-2">
+                {o.status === "Published" && (
+                  <Notice tone="warn">Changing a published listing sends it back to the coordinator as version {o.version + 1}. Students won't see it until it is approved and published again; existing applications keep the version they applied to.</Notice>
+                )}
+                <ListingForm initial={{ ...EMPTY, ...Object.fromEntries(Object.entries(o).filter(([, x]) => x !== null)), organization_name: o.employer_name } as typeof EMPTY}
+                  submitLabel={o.status === "Published" ? `Send version ${o.version + 1} for review` : `Resubmit as version ${o.version + 1}`} pending={action.pending}
+                  onSubmit={(v) => action.run(() => (o.status === "Published" ? listings.revise(o.opportunity_id, v) : listings.resubmit(o.opportunity_id, v)),
+                    o.status === "Published" ? "Revision sent for review" : "Resubmitted as a new version", () => setRevising(null))} />
+                <Button variant="ghost" size="sm" onClick={() => setRevising(null)}>Cancel</Button>
+              </div>
+            ) : (
+              <Button variant={o.status === "Published" ? "secondary" : "primary"} size="sm" onClick={() => setRevising(o.opportunity_id)}>
+                {o.status === "Published" ? "Revise listing" : "Revise and resubmit"}
+              </Button>
+            ))}
             <Versions id={o.opportunity_id} />
           </ListingCard>
         ))}

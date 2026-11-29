@@ -1,0 +1,114 @@
+/** Page tests: each module page renders the right controls for a role and calls the right endpoint. */
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as modules from "@/api/modules";
+import type { Evaluation, Listing, Recommendation } from "@/api/modules";
+import { STORAGE_KEY } from "@/context/DemoContext";
+import { renderApp } from "./render";
+
+const as = (role: string, studentId = "COOP-B001") => localStorage.setItem(STORAGE_KEY, JSON.stringify({ role, studentId }));
+
+const listing = (id: string, extra: Partial<Listing> = {}): Listing => ({
+  opportunity_id: id, version: 1, employer_name: "Emirates Group", title: `Role ${id}`, location: "Dubai", work_mode: "on-site",
+  start_date: "2027-02-01", end_date: "2027-05-31", required_skills: ["SK-SQL"], desirable_skills: [],
+  publication_status: "published", listing_status: "open", status: "Published", ...extra,
+});
+const rec = (id: string, score: number): Recommendation => ({
+  recommendation_id: `REC-${id}`, run_id: "run1", student_id: "COOP-B001", profile_version: 2, opportunity_id: id,
+  opportunity_version: 1, method_version: "rules-v3", score, compatible: true, eligibility: "eligible",
+  reasons: ["Interest matches"], gaps: [], unknowns: [], created_at: "2026-11-24T10:00:00Z", ai_matches: [], ai_insights: null,
+});
+
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.spyOn(modules.p01, "skills").mockResolvedValue({ "SK-SQL": "SQL", "SK-JIRA": "Jira" });
+  vi.spyOn(modules.listings, "all").mockResolvedValue(["OP-1", "OP-2", "OP-3", "OP-4", "OP-5"].map((id) => listing(id)));
+  vi.spyOn(modules.p04, "mine").mockResolvedValue([]);
+  vi.spyOn(modules.p05, "runs").mockResolvedValue([]);
+  vi.spyOn(modules.records, "people").mockRejectedValue(new Error("offline"));
+});
+
+describe("Matching (P05)", () => {
+  it("shows the top three recommendations and reveals the rest on request (P5-01)", async () => {
+    as("student");
+    vi.spyOn(modules.p05, "latest").mockResolvedValue([rec("OP-1", 9), rec("OP-2", 7), rec("OP-3", 5), rec("OP-4", 3), rec("OP-5", 1)]);
+    renderApp("/matching");
+    expect(await screen.findByText("Your top 3 recommendations")).toBeInTheDocument();
+    expect(screen.getByText("Role OP-3")).toBeInTheDocument();
+    expect(screen.queryByText("Role OP-4")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show 2 more ranked listings" }));
+    expect(screen.getByText("Role OP-5")).toBeInTheDocument();
+  });
+
+  it("gives the coordinator the baseline evaluation (P05-08)", async () => {
+    as("coordinator");
+    vi.spyOn(modules.p05, "latest").mockResolvedValue([]);
+    vi.spyOn(modules.p05, "corrections").mockResolvedValue([]);
+    const evaluation: Evaluation = {
+      methods: { rules: "rules-v3", ai: "ai-insights-v1" },
+      test_set: { students: 6, listings: 4, pairs: 24, labelled_by: "P04/P05 team", labelled_on: "2026-11-29", label_counts: { suitable: 4, possible: 3, not_suitable: 17 } },
+      summary: {
+        rules: { mean_ndcg: 0.98, top1_hits: 4, students_with_a_good_option: 4, not_suitable_first: 0, best_label_first: 3 },
+        ai: { mean_ndcg: 0.9, top1_hits: 3, students_with_a_good_option: 4, not_suitable_first: 1, best_label_first: 2 },
+      },
+      students: [], disagreements: [], findings: ["AI relevance ranked OP-033 first for Omar Saleh"], edge_cases: [],
+      how_to_challenge: "Something looks wrong", limitations: ["Too small to estimate accuracy."],
+    };
+    vi.spyOn(modules.p05, "evaluation").mockResolvedValue(evaluation);
+    renderApp("/matching");
+    expect(await screen.findByText("Baseline evaluation (P05-08)")).toBeInTheDocument();
+    const row = screen.getByText("Not-suitable listing ranked first").closest("tr")!;
+    expect(within(row).getAllByRole("cell").map((c) => c.textContent)).toEqual(["Not-suitable listing ranked first", "0", "1"]);
+    expect(screen.getByText(/ranked OP-033 first for Omar Saleh/)).toBeInTheDocument();
+  });
+});
+
+describe("Profile (P01)", () => {
+  it("shows the clarification request, the version and the export button", async () => {
+    as("student");
+    vi.spyOn(modules.p01, "state").mockResolvedValue({
+      student_id: "COOP-B001", status: "clarification_requested", draft: null,
+      review: { decision: "clarification_requested", comment: "Which roles in aviation?", actor_name: "Sara Al Hammadi", created_at: "2026-11-25T10:00:00Z" },
+      profile: { student_id: "COOP-B001", display_name: "Layla Hassan", profile_version: 2, interests: ["aviation"], availability_start: "2027-01-01", availability_end: "2027-06-30",
+        skills: [{ skill_id: "SK-JIRA", evidence_status: "self_declared" }] },
+    });
+    vi.spyOn(modules.p01, "versions").mockResolvedValue([]);
+    const exportSpy = vi.spyOn(modules.p01, "exportProfile").mockResolvedValue({ student_id: "COOP-B001" });
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    URL.revokeObjectURL = vi.fn();
+    renderApp("/profile");
+    expect(await screen.findByText(/Which roles in aviation\?/)).toBeInTheDocument();
+    expect(screen.getByText(/Profile v2/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Export/ }));
+    await waitFor(() => expect(exportSpy).toHaveBeenCalledWith("COOP-B001"));
+  });
+});
+
+describe("Preparation (P06)", () => {
+  it("sends the reviewer's checklist with the decision", async () => {
+    as("reviewer");
+    const module: modules.Module = { module_id: "MOD-JIRA-101", skill_id: "SK-JIRA", status: "full", title: "Tracking team work in Jira", outcome: "", minutes: 90, resource: null, task: "", checklist: ["A", "B"] };
+    vi.spyOn(modules.p06, "queue").mockResolvedValue([{
+      evidence_id: "EV-0001", student_id: "COOP-B001", skill_id: "SK-JIRA", module_id: "MOD-JIRA-101", status: "submitted", status_label: "Awaiting review",
+      display_name: "Layla Hassan", module, reviews: [],
+      versions: [{ v: 1, at: "2026-11-25", explanation: "I moved OPS-101 to Done.", board: { items: [], log: [] } }],
+    }]);
+    const review = vi.spyOn(modules.p06, "review").mockResolvedValue({} as never);
+    renderApp("/preparation");
+    await userEvent.click(await screen.findByRole("checkbox", { name: "A" }));
+    await userEvent.click(screen.getByRole("button", { name: "Request revision" }));
+    await waitFor(() => expect(review).toHaveBeenCalledWith("EV-0001", "revision", [true, false], ""));
+  });
+});
+
+describe("Opportunities (P02)", () => {
+  it("warns the employer that revising a published listing sends it back for review", async () => {
+    as("employer");
+    renderApp("/opportunities");
+    const card = (await screen.findByText("Role OP-1")).closest("div.rounded-card") as HTMLElement;
+    await userEvent.click(within(card).getByRole("button", { name: "Revise listing" }));
+    expect(within(card).getByText(/sends it back to the coordinator as version 2/)).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Send version 2 for review" })).toBeInTheDocument();
+  });
+});

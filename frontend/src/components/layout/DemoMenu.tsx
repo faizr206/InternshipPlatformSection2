@@ -33,7 +33,8 @@ export function DemoMenu({ className }: { className?: string }) {
   return (
     <DropdownMenu>
       <DropdownTrigger asChild>
-        <Button className={cn("pr-2.5", className)} aria-label="Demo date and scenario">
+        <Button className={cn("pr-2.5", className)}
+          aria-label={`${today ? formatDate(today) : "No date"}${data ? ` ${data.scenario}` : ""} (demo date and scenario)`}>
           <CalendarDays className="h-4 w-4 text-blue" aria-hidden />
           <span className="tabular-nums">{today ? formatDate(today) : "—"}</span>
           {data && (

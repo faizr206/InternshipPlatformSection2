@@ -243,6 +243,39 @@ def submit_profile(student_id: str, body: ProfileSubmitIn):
         return {**_profile_state(conn, student_id), "new_version": True, "rematched": rematched}
 
 
+@router.get("/api/students/{student_id}/profile/export")
+def export_profile(student_id: str):
+    """Binder P01 acceptance 4: a mock export that preserves the student ID, profile version, goals, availability
+    and skill evidence status (with reviewer, date and evidence reference), plus the version history."""
+    with db.connect() as conn:
+        state = _profile_state(conn, student_id)
+        profile = state["profile"]
+        names = db.skill_names()
+        history = [{"profile_version": profile_version_row["profile_version"], "source": profile_version_row["source"],
+                    "created_at": profile_version_row["created_at"]}
+                   for profile_version_row in profile_versions(student_id)]
+        return {
+            "export_format": "p01-profile-export-v1",
+            "exported_at": now(),
+            "student_id": student_id,
+            "profile_version": profile["profile_version"],
+            "profile_status": "submitted",
+            "review_status": state["status"],
+            "display_name": profile["display_name"],
+            "goals": profile.get("goals"),
+            "interests": profile.get("interests", []),
+            "preferred_location": profile.get("preferred_location"),
+            "availability_start": profile.get("availability_start"),
+            "availability_end": profile.get("availability_end"),
+            "skills": [{"skill_id": s["skill_id"], "label": names.get(s["skill_id"], s["skill_id"]),
+                        "evidence_status": s["evidence_status"], "reviewed_by": s.get("reviewed_by"),
+                        "reviewed_at": s.get("reviewed_at"), "evidence_id": s.get("evidence_id")}
+                       for s in profile.get("skills", [])],
+            "version_history": history,
+            "synthetic": True,
+        }
+
+
 @router.post("/api/students/{student_id}/profile/review", status_code=201)
 def review_profile(student_id: str, body: ProfileReviewIn):
     """Coordinator asks for clarification (comment required) or marks the current version reviewed."""

@@ -22,11 +22,15 @@ interface Props {
 }
 
 export function Select({ value, onValueChange, options, label, prefix, className, id }: Props) {
+  // WCAG 2.5.3 (label in name): the accessible name starts with the visible text ("Demo as Student"), then the
+  // purpose for screen-reader users.
+  const selected = options.find((o) => o.value === value)?.label ?? "";
+  const name = [prefix, selected].filter(Boolean).join(" ") + (label ? ` (${label})` : "");
   return (
     <RS.Root value={value} onValueChange={onValueChange}>
       <RS.Trigger
         id={id}
-        aria-label={label}
+        aria-label={name}
         className={cn(
           "inline-flex h-9 min-w-0 items-center gap-2 rounded-ctl border border-line bg-surface pr-2.5 pl-3 text-left text-sm font-medium text-ink hover:border-line-2 data-[state=open]:border-blue",
           className,

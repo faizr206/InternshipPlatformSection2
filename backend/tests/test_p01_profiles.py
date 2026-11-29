@@ -142,3 +142,16 @@ def test_no_rematch_before_the_first_run(client):
     client.put("/api/students/COOP-B002/profile/draft", json={**STUDENT, "goals": "Energy analytics"})
     assert client.post("/api/students/COOP-B002/profile/submit", json=STUDENT).json()["rematched"] is False
     assert client.get("/api/students/COOP-B002/recommendation-runs").json() == []
+
+
+def test_p01_ac4_export_preserves_id_version_goals_availability_and_evidence(client):
+    client.put("/api/students/COOP-B001/profile/draft", json={**STUDENT, "goals": "Airline network planning"})
+    client.post("/api/students/COOP-B001/profile/submit", json=STUDENT)
+    export = client.get("/api/students/COOP-B001/profile/export").json()
+    assert (export["student_id"], export["profile_version"], export["goals"]) == ("COOP-B001", 3, "Airline network planning")
+    assert export["availability_start"] and export["availability_end"]
+    statuses = {s["skill_id"]: s["evidence_status"] for s in export["skills"]}
+    assert statuses["SK-JIRA"] == "self_declared"
+    reviewed = [s for s in export["skills"] if s["evidence_status"] == "reviewed"]
+    assert reviewed and all(s["reviewed_by"] and s["evidence_id"] for s in reviewed)
+    assert [v["profile_version"] for v in export["version_history"]] == [2, 3]

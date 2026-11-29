@@ -6,7 +6,7 @@ live handoffs between modules. Rules for how to work are in [`../AGENTS.md`](../
 **How to use this file:** pick an unchecked task, write your name in the `Owner` column (or after the
 task) in the same PR, tick it when merged. Keep it short; details go in the PR.
 
-_Last updated: 27 Nov 2026._
+_Last updated: 29 Nov 2026._
 
 ## Why
 
@@ -47,7 +47,7 @@ P06/P07 were browser-only apps (localStorage) and handoffs were JSON files and m
 | 5 | Live handoffs + one co-op assistant + home endpoints (33 tests) | ✅ Done | Faiz |
 | 6 | Frontend shell + design system (mock API, 22 tests) | ✅ Done | Faiz |
 | 7 | Frontend screens per module (first version of every page, real API) | 🟡 First pass done | Faiz |
-| 8 | End-to-end tests, demo script, data dictionary v4, deploy | ⬜ Not started | |
+| 8 | End-to-end tests ✅ · data dictionary v4 ✅ · accessibility ✅ · demo script ⬜ · deploy ⬜ | 🟡 In progress | Faiz |
 
 Steps 4, 5 (backend) and 7 (frontend) can run in parallel per team. Step 7 pages can start on the
 mock API (`src/mocks/handlers.ts`) and switch to the real endpoints when they land.
@@ -118,10 +118,10 @@ First pass done 27 Nov: every nav item has a working page on the real backend in
 polish its pages**: review the flows with their own users, improve copy and layout, and add component tests.
 
 Open follow-ups for every team:
-- [ ] Component tests per page (today only the shell is tested; API behaviour is covered by backend tests)
-- [ ] Use `GET /api/people` for persona names in `src/lib/personas.ts` (still the old placeholder names)
-- [ ] Code-split pages (`React.lazy`) — the bundle is ~600 kB
-- [ ] Click-through check of every role at 375px width
+- [x] Page tests (`src/test/pages.test.tsx`): Matching top three and evaluation, Profile export, reviewer checklist, revise published listing. Teams should add more for their own pages
+- [x] Persona names come from `GET /api/people` (`usePersona`)
+- [x] Code-split pages (`React.lazy`): main bundle 600 → 426 kB
+- [x] Every role at 375px width (automated, see Step 8)
 
 **Endpoints the shell already calls but the backend doesn't have yet** (shared, do first):
 - [x] `GET /api/home/journey/{student_id}`: 7 stages P01→P07 for the tracker
@@ -140,12 +140,13 @@ Open follow-ups for every team:
 
 ## Step 8: finish
 
-- [ ] Playwright e2e for the target demo (both Sprint 3 journeys + P01–P03 + P06/P07), run in CI. The API-level
-  version already exists: `backend/tests/integration/test_layla_journey.py`
+- [x] Playwright e2e in CI (`frontend/e2e/journeys.spec.ts`): P02 → P03 → students; P05 → P06 → P01 (Jira gap to
+  reviewed evidence on profile v3); P04 → P07 (application, offer, confirmation, advisor). `npm run e2e`
 - [ ] `docs/demo-script.md`: click-by-click script for the final presentation
-- [ ] `docs/data-dictionary.md` v4: one dictionary for all modules (start from `legacy/p04-p05-coop/docs/data-dictionary.md`)
+- [x] `docs/data-dictionary.md` v4: one dictionary for all modules, handoffs and APIs
 - [ ] `scripts/demo.sh`: build frontend → uvicorn serves it → ngrok (adapt `legacy/p04-p05-coop/scripts/demo.sh`)
-- [ ] Accessibility pass: 375px width per role, keyboard, screen reader, contrast (open Sprint 3 retro action)
+- [x] Accessibility pass: axe (WCAG 2.1 A/AA) on every page of every role at 375px in CI (`frontend/e2e/accessibility.spec.ts`);
+  fixed label-in-name, contrast, sideways scrolling and keyboard access to scrolling tables. A manual screen-reader run is still worth doing
 - [ ] Merge `integration/bootstrap` into `main`; protect `main` (CI required)
 
 ## Product backlog check (27 Nov, against `IPP Section 2 — Product Backlog and Ownership`)
@@ -166,6 +167,13 @@ All 19 stories were checked against their acceptance criteria in the combined ap
     and the assistant's unknown answer is not the exact "I don't know yet" phrase.
 - **The spreadsheet itself is out of date:** its "In combined app" column still says "screen planned" for rows that
   now have screens.
+
+### Binder items done 29 Nov
+- ✅ **P05-08 baseline evaluation** (binder P05 acceptance 4): `GET /api/p05/evaluation`, panel on Matching for the coordinator and
+  advisor, labels in `backend/app/seed/p05/evaluation_labels.json` (**draft: the coordinator should confirm or change them**).
+- ✅ **P01 export** (binder P01 acceptance 4): `GET /api/students/{id}/profile/export`, Export button on Profile.
+- ✅ **P03 material revisions go back for review** (binder P03 scope): "Revise listing" on a published listing creates the next
+  version in review; students see it again once it is published.
 
 ## Definition of done (every task)
 

@@ -1,5 +1,6 @@
 import { Check, Lock } from "lucide-react";
-import type { ComponentType } from "react";
+import { Suspense, type ComponentType } from "react";
+import { Loading } from "@/components/kit";
 import { Link } from "react-router-dom";
 import { buttonStyles, Card, EmptyState, OwnerChip } from "@/components/ui";
 import { roleLabel, useDemo } from "@/context/DemoContext";
@@ -30,7 +31,9 @@ export default function ModulePage({ item, page: Page }: { item: NavItem; page?:
     return (
       <div className="space-y-4">
         <p className="max-w-3xl text-[14px] text-muted">{item.summary}</p>
-        <Page />
+        <Suspense fallback={<Loading />}>
+          <Page />
+        </Suspense>
       </div>
     );
 

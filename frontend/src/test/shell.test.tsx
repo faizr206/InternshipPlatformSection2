@@ -10,7 +10,7 @@ const navLabels = () => within(mainNav()).getAllByRole("link").map((a) => a.text
 
 async function switchRole(label: string) {
   const user = userEvent.setup();
-  await user.click(screen.getByRole("combobox", { name: "Demo as role" }));
+  await user.click(screen.getByRole("combobox", { name: /\(Demo as role\)/ }));
   await user.click(await screen.findByRole("option", { name: new RegExp(label) }));
 }
 
@@ -63,7 +63,7 @@ describe("pages", () => {
     expect(await screen.findByRole("list", { name: "Layla Hassan's journey" })).toBeInTheDocument();
     expect(await screen.findByText("Review employer submissions")).toBeInTheDocument();
     expect(await screen.findByText(/approved and published/)).toBeInTheDocument();
-    expect(screen.getByText(/Welcome back, Dr. Salma/)).toBeInTheDocument();
+    expect(screen.getByText(/Welcome back, Sara Al Hammadi/)).toBeInTheDocument();
   });
 
   it("shows the owner chip and the real module page", async () => {

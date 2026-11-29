@@ -2,7 +2,7 @@ import { NavLink } from "react-router-dom";
 import { useDemo, roleLabel } from "@/context/DemoContext";
 import { useNavCounts, useStudents } from "@/api/hooks";
 import { navForRole } from "@/lib/nav";
-import { PERSONAS } from "@/lib/personas";
+import { usePersona } from "@/lib/personas";
 import { cn } from "@/lib/cn";
 import { Avatar } from "@/components/ui";
 import { Brand } from "./Brand";
@@ -13,7 +13,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { data: students } = useStudents();
   const student = students?.find((s) => s.student_id === studentId);
   const groups = navForRole(role);
-  const who = role === "student" ? { name: student?.display_name ?? studentId, org: student?.programme ?? "" } : PERSONAS[role];
+  const persona = usePersona(role === "student" ? "coordinator" : role);
+  const who = role === "student" ? { name: student?.display_name ?? studentId, org: student?.programme ?? "Student" } : persona;
 
   return (
     <div className="on-navy flex h-full flex-col bg-gradient-to-b from-navy to-navy-3 text-nav-ink">

@@ -58,6 +58,7 @@ export interface ProfileVersion { profile_version: number; source: string; creat
 export const p01 = {
   state: (sid: string) => request<ProfileState>(`/api/students/${sid}/profile`),
   versions: (sid: string) => request<ProfileVersion[]>(`/api/students/${sid}/profile-versions`),
+  exportProfile: (sid: string) => request<Record<string, unknown>>(`/api/students/${sid}/profile/export`),
   saveDraft: (sid: string, draft: object) => put<ProfileState>(`/api/students/${sid}/profile/draft`, act("student", draft)),
   submit: (sid: string) => post<ProfileState & { new_version: boolean }>(`/api/students/${sid}/profile/submit`, act("student")),
   review: (sid: string, decision: string, comment?: string) =>
@@ -75,6 +76,7 @@ export const listings = {
   decisions: (id: string) => request<Decision[]>(`/api/opportunities/${id}/decisions`),
   submit: (body: object) => post<Listing>("/api/submissions", act("employer", { hr_authorized: true, ...body })),
   resubmit: (id: string, body: object) => post<Listing>(`/api/submissions/${id}/resubmit`, act("employer", { hr_authorized: true, ...body })),
+  revise: (id: string, body: object) => post<Listing>(`/api/submissions/${id}/revise`, act("employer", { hr_authorized: true, ...body })),
   decide: (id: string, decision: string, reason?: string, checklist?: string[]) =>
     post<Listing>(`/api/submissions/${id}/decision`, act("coordinator", { decision, reason, checklist })),
   publish: (id: string) => post<Listing>(`/api/opportunities/${id}/publish`, act("coordinator")),
@@ -99,7 +101,17 @@ export const p04 = {
 };
 
 // ---------- P05 matching ----------
+export interface EvalSummary { mean_ndcg: number; top1_hits: number; students_with_a_good_option: number; not_suitable_first: number; best_label_first: number }
+export interface Evaluation {
+  methods: { rules: string; ai: string };
+  test_set: { students: number; listings: number; pairs: number; labelled_by: string; labelled_on: string; label_counts: Record<string, number> };
+  summary: { rules: EvalSummary; ai: EvalSummary };
+  students: { student_id: string; display_name: string; labels: Record<string, string>; rules: { order: string[]; ndcg: number }; ai: { order: string[]; ndcg: number }; ai_relevance: Record<string, number>; rules_detail: Record<string, { eligibility: string; score: number }> }[];
+  disagreements: { student_id: string; display_name: string; rules_first: { opportunity_id: string; label: string; detail: string }; ai_first: { opportunity_id: string; label: string; detail: string }; closer_to_label: string }[];
+  findings: string[]; edge_cases: { case: string; example: string; how_handled: string }[]; how_to_challenge: string; limitations: string[];
+}
 export const p05 = {
+  evaluation: () => request<Evaluation>("/api/p05/evaluation"),
   latest: (sid: string) => request<Recommendation[]>(`/api/students/${sid}/recommendations`),
   run: (sid: string) => post<Recommendation[]>(`/api/students/${sid}/recommendations`, {}),
   runs: (sid: string) => request<{ run_id: string; created_at: string; profile_version: number; results: number; eligible: number }[]>(`/api/students/${sid}/recommendation-runs`),

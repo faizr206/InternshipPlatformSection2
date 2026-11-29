@@ -179,7 +179,7 @@ export function SkillChip({ id, names, status }: { id: string; names?: Record<st
   return (
     <Badge tone={tone} title={id}>
       {names?.[id] ?? id}
-      {status && status !== "missing" && <span className="font-normal opacity-80">· {statusLabel(status)}</span>}
+      {status && status !== "missing" && <span className="font-normal">· {statusLabel(status)}</span>}
     </Badge>
   );
 }

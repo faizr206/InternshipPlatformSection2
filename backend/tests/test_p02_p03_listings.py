@@ -221,3 +221,31 @@ def test_events_record_actor_and_action(client):
     assert [(e["module"], e["action"], e["actor_name"]) for e in events[:2]] == [
         ("P03", "opportunity_returned", "COORD-01"), ("P02", "opportunity_submitted", "Hana (HR)")]
     assert all(e["ref"] == opp_id for e in events[:2])
+
+
+def test_material_revision_of_a_published_listing_goes_back_for_review(client):
+    """Binder P03: route material employer revisions back for review; the published version is kept."""
+    opp_id = submit(client).json()["opportunity_id"]
+    decide(client, opp_id, "approve")
+    client.post(f"/api/opportunities/{opp_id}/publish", json=COORD)
+    same = client.post(f"/api/submissions/{opp_id}/revise", json={**HR, **LISTING})
+    assert same.status_code == 409  # nothing changed
+    r = client.post(f"/api/submissions/{opp_id}/revise", json={**HR, **LISTING, "end_date": "2027-06-30"})
+    assert r.status_code == 201
+    v2 = r.json()
+    assert (v2["version"], v2["status"], v2["revision_of_published"]) == (2, "Pending review", 1)
+    assert opp_id not in {o["opportunity_id"] for o in client.get("/api/opportunities").json()}
+    assert opp_id in {o["opportunity_id"] for o in client.get("/api/review-queue").json()}
+    versions = client.get(f"/api/submissions/{opp_id}/versions").json()
+    assert [(v["version"], v["status"]) for v in versions] == [(1, "Published"), (2, "Pending review")]
+    decide(client, opp_id, "approve")
+    client.post(f"/api/opportunities/{opp_id}/publish", json=COORD)
+    assert client.get(f"/api/opportunities/{opp_id}").json()["version"] == 2
+
+
+def test_only_published_open_listings_can_be_revised(client):
+    opp_id = submit(client).json()["opportunity_id"]
+    assert client.post(f"/api/submissions/{opp_id}/revise", json={**HR, **LISTING, "title": "Changed"}).status_code == 409
+    assert client.post("/api/submissions/OP-036/revise", json={**HR, **LISTING}).status_code == 409  # closed
+    assert client.post(f"/api/submissions/OP-028/revise",
+                       json={**LISTING, "actor_role": "student", "hr_authorized": True}).status_code == 403

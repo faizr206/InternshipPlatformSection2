@@ -1,0 +1,32 @@
+{
+  "_about": "P05-08 coordinator-labelled test set. 6 synthetic students x the 4 published, open fixture listings (app/seed/fixtures). Each pair is labelled as a coordinator would judge it from availability, interests and evidence, without looking at either engine's output. DRAFT: written by the P04/P05 team on 29 Nov 2026 for the coordinator persona (Sara Al Hammadi) to confirm or change. Change a label here and the report recomputes.",
+  "labelled_by": "P04/P05 team (draft for coordinator confirmation)",
+  "labelled_on": "2026-11-29",
+  "scale": {"suitable": "Worth recommending now", "possible": "Could work with a caveat (skill gap, interest stretch, dates to check)", "not_suitable": "Should not be recommended"},
+  "labels": [
+    {"student_id": "COOP-B001", "opportunity_id": "OP-028", "label": "suitable", "why": "Aviation analytics is her stated goal; dates fit; has SQL; Jira is a gap she can prepare."},
+    {"student_id": "COOP-B001", "opportunity_id": "OP-031", "label": "suitable", "why": "Analytics interest, reviewed Excel, desirable SQL; dates fit."},
+    {"student_id": "COOP-B001", "opportunity_id": "OP-032", "label": "not_suitable", "why": "Design role; no Figma; not an interest."},
+    {"student_id": "COOP-B001", "opportunity_id": "OP-033", "label": "not_suitable", "why": "Runs Aug-Nov, after her availability ends in June."},
+    {"student_id": "COOP-B002", "opportunity_id": "OP-028", "label": "not_suitable", "why": "Placement runs to 31 May; he is available only until 30 April."},
+    {"student_id": "COOP-B002", "opportunity_id": "OP-031", "label": "possible", "why": "Dates fit and Python is desirable, but Excel is required and analytics is not his interest."},
+    {"student_id": "COOP-B002", "opportunity_id": "OP-032", "label": "not_suitable", "why": "Design role; no Figma."},
+    {"student_id": "COOP-B002", "opportunity_id": "OP-033", "label": "not_suitable", "why": "Ideal skills and interest, but Aug-Nov is outside his availability (Jan-Apr). A mandatory condition fails."},
+    {"student_id": "COOP-B003", "opportunity_id": "OP-028", "label": "not_suitable", "why": "Needs SQL and Jira; she is a designer."},
+    {"student_id": "COOP-B003", "opportunity_id": "OP-031", "label": "not_suitable", "why": "Needs Excel; no analytics interest."},
+    {"student_id": "COOP-B003", "opportunity_id": "OP-032", "label": "suitable", "why": "Product design with reviewed Figma; dates to confirm (her availability and the listing dates are both missing)."},
+    {"student_id": "COOP-B003", "opportunity_id": "OP-033", "label": "not_suitable", "why": "Software role; no Python."},
+    {"student_id": "COOP-B004", "opportunity_id": "OP-028", "label": "not_suitable", "why": "Available from July; the role ends in May."},
+    {"student_id": "COOP-B004", "opportunity_id": "OP-031", "label": "not_suitable", "why": "Available from July; the role ends in April."},
+    {"student_id": "COOP-B004", "opportunity_id": "OP-032", "label": "not_suitable", "why": "Design role; communication alone is not enough for Figma prototyping."},
+    {"student_id": "COOP-B004", "opportunity_id": "OP-033", "label": "not_suitable", "why": "Dates fit, but no Python and no software interest."},
+    {"student_id": "COOP-B005", "opportunity_id": "OP-028", "label": "suitable", "why": "Reviewed SQL and Jira, dates fit; analytics interest even though aviation is not named."},
+    {"student_id": "COOP-B005", "opportunity_id": "OP-031", "label": "possible", "why": "Analytics interest, SQL and Python desirable, but Excel is required and missing."},
+    {"student_id": "COOP-B005", "opportunity_id": "OP-032", "label": "not_suitable", "why": "Design role; no Figma."},
+    {"student_id": "COOP-B005", "opportunity_id": "OP-033", "label": "possible", "why": "Dates fit and she has Python (self-declared) and reviewed Jira; software is not a stated interest."},
+    {"student_id": "COOP-B006", "opportunity_id": "OP-028", "label": "not_suitable", "why": "No skills or interests on the profile yet; recommend completing the profile first."},
+    {"student_id": "COOP-B006", "opportunity_id": "OP-031", "label": "not_suitable", "why": "Starts 15 January, before his availability; no skills on the profile."},
+    {"student_id": "COOP-B006", "opportunity_id": "OP-032", "label": "not_suitable", "why": "No Figma; listing dates unknown."},
+    {"student_id": "COOP-B006", "opportunity_id": "OP-033", "label": "not_suitable", "why": "Runs Aug-Nov, after his availability ends in May."}
+  ]
+}

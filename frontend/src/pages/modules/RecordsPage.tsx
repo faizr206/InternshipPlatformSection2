@@ -44,7 +44,7 @@ export default function RecordsPage() {
           action={<Button size="sm" onClick={() => download("coop-activity.json", events.data)}><Download className="h-3.5 w-3.5" />Export JSON</Button>}>
           <Input aria-label="Filter the activity log" placeholder="Filter by text, record ID, person or module" value={q} onChange={(e) => setQ(e.target.value)} className="mb-3 max-w-md" />
           {!events.data ? <Loading /> : (
-            <table className="w-full text-left text-[13px]">
+            <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="Table (scrolls sideways on small screens)"><table className="w-full text-left text-[13px]">
               <thead className="text-[11.5px] tracking-wide text-muted uppercase"><tr><th className="py-1.5">When</th><th>Module</th><th>Who</th><th>What</th><th>Record</th></tr></thead>
               <tbody>{shown.map((e) => (
                 <tr key={e.id} className="border-t border-line align-top">
@@ -55,7 +55,7 @@ export default function RecordsPage() {
                   <td className="font-mono text-[12px]">{e.ref}</td>
                 </tr>
               ))}</tbody>
-            </table>
+            </table></div>
           )}
         </Section>
       </TabsContent>

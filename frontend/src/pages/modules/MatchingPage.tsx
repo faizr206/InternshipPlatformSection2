@@ -6,6 +6,7 @@ import { listings, p04, p05, type Listing, type Recommendation } from "@/api/mod
 import { InlineForm, Loading, NativeSelect, Notice, Section, StatusBadge, Timeline, fmtDate, useAction } from "@/components/kit";
 import { Badge, Button, Card, EmptyState, buttonStyles } from "@/components/ui";
 import { useDemo } from "@/context/DemoContext";
+import EvaluationPanel from "./EvaluationPanel";
 import { ApplyForm } from "./OpportunitiesPage";
 
 const skillOf = (gap: string) => /\((SK-[A-Z]+)\)/.exec(gap)?.[1];
@@ -44,6 +45,7 @@ export default function MatchingPage() {
           </>
         )}
         {role === "coordinator" && <Corrections />}
+        {(role === "coordinator" || role === "advisor") && <EvaluationPanel />}
       </div>
       <Section icon={<History className="h-4 w-4" />} title="Matching runs" subtitle="Earlier runs keep their profile version">
         {runs.data?.length ? (
