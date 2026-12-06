@@ -235,6 +235,7 @@ cases, how a result is challenged, and limitations.
 | Approved entry (`seed/assistant/faq.json` + `assistant_entries`) | faq_id `FAQ-01`…, topic, question, alternatives[], keywords[], answer, source, team; coordinator entries have status `pending`/`approved` and are used only once approved |
 | Handed-over question (`assistant_questions`) | question_id `Q-001`, question, asked_by_role, student_id, reason, count, status `open`/`answered`/`dismissed`, reply, replied_by/at |
 | Answer (`POST /api/assistant/ask`) | kind `answer`/`handoff`/`refused`/`chat`, mode `retrieval`/`llm`, answer, faq_id(s), source, guard (`privacy`/`pii`/`policy`/`confidence`), question_id, approved_text |
+| Status (`GET /api/assistant/status`) | mode, model, approved_entries, llm_enabled, llm_calls_today, daily_cap, per_minute, note. **Never the key.** |
 
 **Guards, in order:**
 1. Personal information: refused and not stored.
@@ -244,6 +245,20 @@ cases, how a result is challenged, and limitations.
 
 The optional model (OpenRouter) sees only the question and the closest approved entries. It never sees
 privacy questions, and its citations are limited to the entries it was sent.
+
+**Model key and limits:**
+- The key is the school's and is read on the server only, from the first place that sets it:
+  1. the environment;
+  2. `backend/.env`;
+  3. the repo `.env`;
+  4. (recommended) a secrets file outside the repo: `$COOP_SECRETS_FILE`, or by default `~/.config/coop-platform/secrets.env` with `chmod 600`.
+- Blank values in files are skipped. An empty environment variable still wins; the e2e tests use this to force retrieval mode.
+- Model calls are capped:
+  - per visitor per minute: `ASSISTANT_LLM_PER_MINUTE`, default 8;
+  - per day for the whole site: `ASSISTANT_LLM_DAILY_CAP`, default 300, reset at local midnight on the real date.
+- `ASSISTANT_LLM=off` switches the model off.
+- A capped call falls back to the approved text, and `reason` says why. Retrieval answers are never capped.
+- Behind the tunnel, a visitor is identified by `CF-Connecting-IP` or the right-most `X-Forwarded-For` entry. These headers are trusted only on requests from the loopback address.
 
 ---
 

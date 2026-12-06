@@ -1,9 +1,14 @@
 """One co-op assistant: Team P6/P7's retrieval engine and guards plus the P01-P03 coordinator loop
 (ported from legacy/p06-p07-waypoint/source/tests/ai_test.py and legacy/p01-p03-ipp/tests/faq.test.mjs)."""
+import json
+from datetime import date
+
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from app.main import app
+from app.modules.assistant import limits
 from app.modules.assistant import router as assistant
 
 COORD = {"actor_role": "coordinator"}
@@ -14,6 +19,9 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_DB", str(tmp_path / "test.db"))
     monkeypatch.setenv("DATA_SOURCE", "p01p03")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    for name in ("ASSISTANT_LLM", "ASSISTANT_LLM_PER_MINUTE", "ASSISTANT_LLM_DAILY_CAP"):
+        monkeypatch.delenv(name, raising=False)
+    assistant.LIMITER.reset()
     with TestClient(app) as c:
         c.post("/api/demo/reset?scenario=fresh")
         yield c
@@ -139,3 +147,89 @@ def test_validate_reply_rules():
     assert assistant.validate_reply("not json", {"FAQ-01"})["needs_coordinator"] is True
     assert assistant.validate_reply('{"answer": "", "faq_ids": [], "needs_coordinator": false, "reason": ""}',
                                     set())["needs_coordinator"] is True
+
+
+# --- The school's key stays on the server and model calls are capped (limits.py) ---------------------------
+
+def counting_model(calls):
+    def fake(question, entries, key, model):
+        calls.append(question)
+        return assistant.validate_reply(
+            '{"answer": "The coordinator confirms placements after you accept an offer.", "faq_ids": ["FAQ-02"], '
+            '"needs_coordinator": false, "reason": "fits FAQ-02"}', {e["faq_id"] for e in entries})
+    return fake
+
+
+def test_llm_per_client_limit_falls_back_to_approved_text(client, monkeypatch):
+    calls = []
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setenv("ASSISTANT_LLM_PER_MINUTE", "2")
+    monkeypatch.setattr(assistant, "ask_model", counting_model(calls))
+    modes = [ask(client, "Who approves my placement?")["mode"] for _ in range(2)]
+    third = ask(client, "Who approves my placement?")
+    assert modes == ["llm", "llm"] and len(calls) == 2
+    assert (third["mode"], third["faq_id"]) == ("retrieval", "FAQ-02") and "Model limit reached" in third["reason"]
+
+
+def test_llm_daily_cap_resets_at_midnight_and_status_reports_usage(client, monkeypatch):
+    day = [date(2026, 12, 8)]
+    monkeypatch.setattr(assistant, "LIMITER", limits.Limiter(today=lambda: day[0]))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setenv("ASSISTANT_LLM_DAILY_CAP", "2")
+    calls = []
+    monkeypatch.setattr(assistant, "ask_model", counting_model(calls))
+    assert [ask(client, "Who approves my placement?")["mode"] for _ in range(3)] == ["llm", "llm", "retrieval"]
+    status = client.get("/api/assistant/status").json()
+    assert (status["llm_calls_today"], status["daily_cap"], status["per_minute"]) == (2, 2, 8)
+    day[0] = date(2026, 12, 9)  # local midnight passed
+    assert client.get("/api/assistant/status").json()["llm_calls_today"] == 0
+    assert ask(client, "Who approves my placement?")["mode"] == "llm" and len(calls) == 3
+
+
+def test_llm_kill_switch_never_calls_the_model(client, monkeypatch):
+    calls = []
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setenv("ASSISTANT_LLM", "off")
+    monkeypatch.setattr(assistant, "ask_model", counting_model(calls))
+    r = ask(client, "Who approves my placement?")
+    assert (r["mode"], r["faq_id"]) == ("retrieval", "FAQ-02") and calls == []
+    status = client.get("/api/assistant/status").json()
+    assert (status["mode"], status["llm_enabled"]) == ("retrieval", False) and "switched off" in status["note"]
+
+
+def request_from(host, headers=()):
+    return Request({"type": "http", "client": (host, 50123),
+                    "headers": [(k.lower().encode(), v.encode()) for k, v in headers]})
+
+
+def test_client_key_trusts_proxy_headers_only_from_loopback():
+    assert limits.client_key(request_from("127.0.0.1", [("CF-Connecting-IP", "203.0.113.5")])) == "203.0.113.5"
+    assert limits.client_key(request_from("::1", [("X-Forwarded-For", "10.9.9.9, 203.0.113.9")])) == "203.0.113.9"
+    # A visitor talking to uvicorn directly (LAN mode) cannot pick their own identity with headers.
+    assert limits.client_key(request_from("198.51.100.7", [("CF-Connecting-IP", "203.0.113.5")])) == "198.51.100.7"
+    assert limits.client_key(request_from("127.0.0.1")) == "127.0.0.1"
+    assert limits.client_key(request_from("testclient", [("CF-Connecting-IP", "203.0.113.5")])) == "testclient"
+
+
+def test_secrets_file_read_last_blank_values_ignored_env_wins(tmp_path, monkeypatch):
+    local = tmp_path / ".env"
+    local.write_text("OPENROUTER_API_KEY=\nOPENROUTER_MODEL=model-from-backend-env\n")
+    secrets = tmp_path / "secrets.env"
+    secrets.write_text("# outside the repo\nOPENROUTER_API_KEY='sk-test-123'\nOPENROUTER_MODEL=model-from-secrets\n")
+    environ = {}
+    assistant.load_env(environ, [local, tmp_path / "missing.env", secrets])
+    assert environ == {"OPENROUTER_API_KEY": "sk-test-123", "OPENROUTER_MODEL": "model-from-backend-env"}
+    forced = {"OPENROUTER_API_KEY": ""}  # e2e sets it empty to force retrieval: an existing variable wins
+    assistant.load_env(forced, [secrets])
+    assert forced["OPENROUTER_API_KEY"] == ""
+    monkeypatch.setenv("COOP_SECRETS_FILE", str(secrets))
+    assert assistant.env_files()[-1] == secrets
+
+
+def test_status_never_exposes_the_key(client, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-do-not-leak-0123456789")
+    status = client.get("/api/assistant/status").json()
+    assert "do-not-leak" not in json.dumps(status)
+    assert status["mode"] == "llm" and status["llm_enabled"] is True
+    assert {"llm_calls_today", "daily_cap", "per_minute"} <= set(status)
+

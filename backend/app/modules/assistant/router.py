@@ -2,9 +2,12 @@
 
 - Retrieval only by default: quotes an approved entry with its source (engine.py).
 - Optional LLM (Team P6/P7's Sprint 3 design, legacy/p06-p07-waypoint/source/server.py): with
-  OPENROUTER_API_KEY in .env, the model rephrases the closest approved entries. Only the question and those
-  entries are sent, never student records; privacy and personal-information questions never reach the model;
-  citations of entries we did not send are dropped; on any model error the approved text is shown instead.
+  OPENROUTER_API_KEY set on the server, the model rephrases the closest approved entries. Only the question and
+  those entries are sent, never student records; privacy and personal-information questions never reach the
+  model; citations of entries we did not send are dropped; on any model error the approved text is shown instead.
+- The key is the school's: it stays on the server (environment or a secrets file outside the repo, see
+  load_env), never reaches the browser, and model calls are capped (limits.py). A capped or switched-off call
+  shows the approved text instead.
 - Coordinator loop (P01-P03 design, legacy/p01-p03-ipp/src/faq.js): handed-over questions are listed;
   the coordinator replies, or writes an entry that stays pending until approved, then the assistant uses it.
 """
@@ -14,12 +17,12 @@ import re
 from pathlib import Path
 
 import httpx
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app import db
 from app.core.common import actor, get_student, log_event, next_id, now, require_role, words
-from app.modules.assistant import engine
+from app.modules.assistant import engine, limits
 
 router = APIRouter(prefix="/api/assistant", tags=["Assistant"])
 
@@ -30,23 +33,49 @@ LIMITS = {"topic": 40, "question": 150, "answer": 500}
 ROOT = Path(__file__).resolve().parents[4]
 
 
-def load_env() -> None:
-    """Read KEY=VALUE lines from backend/.env or the repo's .env (values already set win). Never committed."""
-    for path in (ROOT / "backend" / ".env", ROOT / ".env"):
-        if not path.exists():
+def secrets_file() -> Path | None:
+    """The settings file outside every repo that holds the key: $COOP_SECRETS_FILE, or by default
+    ~/.config/coop-platform/secrets.env (chmod 600). It can't be committed or zipped into a submission."""
+    custom = os.environ.get("COOP_SECRETS_FILE", "").strip()
+    if custom:
+        return Path(custom).expanduser()
+    try:
+        return Path.home() / ".config" / "coop-platform" / "secrets.env"
+    except RuntimeError:  # no home directory
+        return None
+
+
+def env_files() -> list[Path]:
+    """Where settings are read from, in order: backend/.env, the repo's .env, then the secrets file."""
+    return [path for path in (ROOT / "backend" / ".env", ROOT / ".env", secrets_file()) if path]
+
+
+def load_env(environ=None, files=None) -> None:
+    """Read KEY=VALUE lines into the environment. A variable that is already set wins, even when empty (the
+    e2e tests set OPENROUTER_API_KEY="" to force retrieval). Blank values in a file are skipped, so an empty
+    `OPENROUTER_API_KEY=` copied from .env.example cannot hide the key in the secrets file. Never committed."""
+    environ = os.environ if environ is None else environ
+    for path in env_files() if files is None else files:
+        if not path.is_file():
             continue
         for line in path.read_text().splitlines():
             line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                key, value = line.split("=", 1)
-                os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            key, value = key.strip(), value.strip().strip('"').strip("'")
+            if value and key not in environ:
+                environ[key] = value
 
 
 load_env()
+LIMITER = limits.Limiter()
 
 
 def llm_config() -> tuple[str | None, str]:
-    return os.environ.get("OPENROUTER_API_KEY") or None, os.environ.get("OPENROUTER_MODEL", DEFAULT_MODEL)
+    """The key to use (None when there is none or the model is switched off) and the model name."""
+    key = os.environ.get("OPENROUTER_API_KEY") or None
+    return (key if limits.enabled() else None), os.environ.get("OPENROUTER_MODEL", DEFAULT_MODEL)
 
 
 SYSTEM = """You are the friendly co-op assistant inside the IPP Coop Platform, a university classroom prototype.
@@ -139,16 +168,23 @@ class AskIn(BaseModel):
 
 @router.get("/status")
 def status():
+    """Mode and model-call usage. Never includes the key."""
     key, model = llm_config()
+    if key:
+        note = "Answers come only from approved entries."
+    elif os.environ.get("OPENROUTER_API_KEY"):
+        note = "Answers come only from approved entries. The model is switched off (ASSISTANT_LLM=off)."
+    else:
+        note = ("Answers come only from approved entries. Put OPENROUTER_API_KEY in the server's secrets file "
+                "(~/.config/coop-platform/secrets.env) to let a model rephrase them.")
     with db.connect() as conn:
         return {"mode": "llm" if key else "retrieval", "model": model if key else None,
-                "approved_entries": len(approved_entries(conn)),
-                "note": "Answers come only from approved entries." + (
-                    "" if key else " Add OPENROUTER_API_KEY to backend/.env to let a model rephrase them.")}
+                "approved_entries": len(approved_entries(conn)), "llm_enabled": limits.enabled(),
+                **LIMITER.usage(), "note": note}
 
 
 @router.post("/ask")
-def ask(body: AskIn):
+def ask(body: AskIn, request: Request):
     question = (body.question or "").strip()
     if not question:
         raise HTTPException(422, "Type a question first.")
@@ -172,7 +208,10 @@ def ask(body: AskIn):
                               "your placement or your co-op log."}
 
         key, model = llm_config()
-        if key and result["guard"] != "privacy":
+        refused = LIMITER.acquire(limits.client_key(request)) if key and result["guard"] != "privacy" else None
+        if refused:
+            base["reason"] += f" (Model limit reached: {refused}; approved text shown.)"
+        elif key and result["guard"] != "privacy":
             sent = engine.candidates(question, entries)
             try:
                 reply = ask_model(question, sent, key, model)
