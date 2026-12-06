@@ -4,7 +4,8 @@ Python port of Team P6/P7's engine (legacy/p06-p07-waypoint/source/src/ai_engine
 guard (legacy/p01-p03-ipp/src/faq.js detectPii). It answers ONLY with approved entries and never writes policy:
 - personal information in the question (email, phone, IDs, "my name is") -> refused, nothing stored;
 - a question about another named student -> the privacy answer (FAQ-10), no data shown;
-- a policy topic no approved entry covers (pay, GPA, visas, ...) -> handed to the coordinator;
+- a policy topic (pay, GPA, visas, ...) that the closest confident approved entry does not cover -> handed to
+  the coordinator (once the coordinator approves an entry that covers it, that entry is used);
 - best match below 0.45, or fewer than two shared terms -> handed to the coordinator;
 - otherwise the closest approved entry, quoted with its source.
 """
@@ -86,6 +87,15 @@ def sensitive_term(text: str) -> str | None:
     return next((t for t in seed()["sensitive_terms"] if f" {t} " in padded), None)
 
 
+def mentions(entry: dict | None, term: str) -> bool:
+    """True when an approved entry's question, phrasings, keywords or answer use the policy term."""
+    if not entry:
+        return False
+    text = " ".join([entry.get("question", ""), *entry.get("alternatives", []), " ".join(entry.get("keywords", [])),
+                     entry.get("answer", "")])
+    return f" {term} " in " " + re.sub(r"[^a-z0-9\s]", " ", text.lower()) + " "
+
+
 def other_person(text: str, students: list[dict], self_id: str | None) -> dict | None:
     lowered = (text or "").lower()
     for s in students:
@@ -157,12 +167,13 @@ def answer(question: str, entries: list[dict], students: list[dict], self_id: st
         return {"kind": "answer", "guard": "privacy", "entry": entry, "score": 1, "matched": ["other person named"],
                 "ranked": top, "reason": f"Asked about another student ({person['student_id']}); privacy answer given, "
                                          "no data shown."}
+    confident = bool(tokens(question)) and best["score"] >= THRESHOLD and len(best["matched"]) >= 2
     term = sensitive_term(question)
-    if term:
+    if term and not (confident and mentions(best["entry"], term)):
         return {"kind": "handoff", "guard": "policy", "entry": None, "score": round(best["score"], 2),
-                "matched": best["matched"], "ranked": top,
+                "matched": best["matched"], "ranked": top, "term": term,
                 "reason": f"“{term}” is a policy topic that no approved source covers."}
-    if not tokens(question) or best["score"] < THRESHOLD or len(best["matched"]) < 2:
+    if not confident:
         return {"kind": "handoff", "guard": "confidence", "entry": None, "score": round(best["score"], 2),
                 "matched": best["matched"], "ranked": top,
                 "reason": f"Best approved match {best['faq_id']} scored {best['score']:.2f} (needs {THRESHOLD} and two "

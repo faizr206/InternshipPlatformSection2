@@ -98,8 +98,8 @@ export const NAV: NavGroup[] = [
     items: [
       {
         key: "assistant", path: "/assistant", label: "Assistant", owner: "P06", icon: Bot, roles: ALL,
-        summary: "Answers from the approved FAQ. Questions it can't answer go to the coordinator.",
-        plans: ["Approved FAQ answers with sources", "Unanswered questions queue", "Optional LLM mode when configured"],
+        summary: "Answers from the approved FAQ with their source. Programme rules it can't confirm, and anything it can't answer, go to the coordinator, whose reply appears in the chat.",
+        plans: ["Approved FAQ answers with sources", "Coordinator queue with replies in the chat", "Optional model mode: capped, labelled and honest"],
       },
       {
         key: "records", path: "/records", label: "Records", owner: "Core", icon: ScrollText,

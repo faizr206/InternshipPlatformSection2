@@ -233,3 +233,131 @@ def test_status_never_exposes_the_key(client, monkeypatch):
     assert status["mode"] == "llm" and status["llm_enabled"] is True
     assert {"llm_calls_today", "daily_cap", "per_minute"} <= set(status)
 
+
+
+# --- Hybrid answer rule (Sprint 4): approved first, honest general guidance, policy always to a person -------
+
+def model_reply(answer, faq_ids=(), needs_coordinator=False, reason="", calls=None):
+    """A fake model that returns a fixed reply (tests never call the real model)."""
+    def fake(question, entries, key, model):
+        if calls is not None:
+            calls.append({"question": question, "sent": [e["faq_id"] for e in entries]})
+        return assistant.validate_reply(json.dumps({"answer": answer, "faq_ids": list(faq_ids),
+                                                    "needs_coordinator": needs_coordinator, "reason": reason}),
+                                        {e["faq_id"] for e in entries})
+    return fake
+
+
+def ask_as(client, q, student_id=None, role="student"):
+    return client.post("/api/assistant/ask", json={"question": q, "role": role, "student_id": student_id}).json()
+
+
+def test_llm_policy_question_always_creates_a_handoff(client, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(assistant, "ask_model", model_reply(
+        "Many co-op placements are paid, but it depends on the employer. This isn't an official programme answer. "
+        "Good luck!", needs_coordinator=False))  # the model did not ask for a person: the server still hands over
+    r = ask(client, "Are co-op students paid?")
+    assert (r["kind"], r["mode"], r["basis"], r["guard"], r["question_id"]) == ("handoff", "llm", "general", "policy", "Q-001")
+    [q] = client.get("/api/assistant/questions?status=open").json()
+    assert "policy topic" in q["reason"] and q["student_id"] == "COOP-B001"
+    # The model is told it is a policy topic; other questions get no such note.
+    assert "PROGRAMME POLICY TOPIC: paid" in assistant.build_messages("Are co-op students paid?", [])[1]["content"]
+    assert "PROGRAMME POLICY TOPIC" not in assistant.build_messages("What is Jira?", [])[1]["content"]
+    assert 'bare "I don\'t know"' in assistant.SYSTEM and "general guidance" in assistant.SYSTEM
+
+
+def test_llm_uncited_answer_is_general_and_follows_model_flag(client, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(assistant, "ask_model", model_reply(
+        "Jira is a tool teams use to track work items on a board. That's general guidance, not a programme answer. "
+        "You've got this!"))
+    general = ask(client, "What is Jira?")
+    assert (general["kind"], general["basis"], general["question_id"], general["source"]) == ("answer", "general", None, None)
+    assert client.get("/api/assistant/questions").json() == []
+    monkeypatch.setattr(assistant, "ask_model", model_reply(
+        "That depends on your own case, so I've passed it to the co-op coordinator. Hang in there!",
+        needs_coordinator=True, reason="Needs a decision about the student's own placement"))
+    flagged = ask(client, "Can my placement start one week late?")
+    assert (flagged["kind"], flagged["basis"]) == ("handoff", "general") and flagged["question_id"] == "Q-001"
+    assert client.get("/api/assistant/questions").json()[0]["reason"] == "Needs a decision about the student's own placement"
+
+
+def test_llm_keeps_the_confident_approved_entry_when_the_model_cites_none(client, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(assistant, "ask_model", model_reply("The university confirms it after the employer's offer."))
+    r = ask(client, "Who approves my placement?")
+    assert (r["kind"], r["basis"], r["faq_id"], r["confident"]) == ("answer", "approved", "FAQ-02", True)
+    assert r["approved_text"][0]["faq_id"] == "FAQ-02" and r["source"].startswith("FAQ-02: ")
+
+
+def test_approved_policy_answer_is_used_and_closes_open_questions(client):
+    """A9: before the fix a policy topic always went to the coordinator, even after an approved entry covered it."""
+    qid = ask(client, "Are co-op students paid?")["question_id"]
+    entry = client.post("/api/assistant/entries", json={**COORD, "topic": "Placements", "question": "Is a co-op placement paid?",
+                                                       "answer": "Pay depends on the employer and is stated in the offer."}).json()
+    approved = client.post(f"/api/assistant/entries/{entry['faq_id']}/approve", json=COORD).json()
+    assert approved["answered_questions"] == [qid]  # closed by the match, not by a link to the question
+    [q] = client.get("/api/assistant/questions").json()
+    assert (q["status"], q["reply"]) == ("answered", "Pay depends on the employer and is stated in the offer.")
+    r = ask(client, "Are co-op students paid?")
+    assert (r["kind"], r["guard"], r["basis"], r["faq_id"]) == ("answer", None, "approved", entry["faq_id"])
+    # A policy question the new entry does not cover still goes to the coordinator.
+    assert ask(client, "Do I need a visa?")["guard"] == "policy"
+
+
+def test_same_question_from_two_students_reaches_both(client):
+    first = ask_as(client, "Are co-op students paid?", "COOP-B001")["question_id"]
+    second = ask_as(client, "are co-op students paid", "COOP-B002")["question_id"]
+    assert first != second
+    assert ask_as(client, "Are co-op students paid?", "COOP-B002")["question_id"] == second  # same student: counted
+    client.post(f"/api/assistant/questions/{second}/reply", json={**COORD, "reply": "Pay depends on the employer's offer."})
+    [mine] = client.get("/api/assistant/questions?student_id=COOP-B002").json()
+    assert (mine["question_id"], mine["status"], mine["count"]) == (second, "answered", 2)
+    assert mine["reply"] == "Pay depends on the employer's offer."
+    [other] = client.get("/api/assistant/questions?student_id=COOP-B001").json()
+    assert other["status"] == "open"
+
+
+def test_retrieval_handoff_is_warm_and_honest(client):
+    r = ask(client, "What are the weather plans")
+    assert (r["kind"], r["basis"], r["mode"]) == ("handoff", "none", "retrieval")
+    assert r["answer"] == ("Good question! There's no approved answer for this yet, so I've passed it to the co-op "
+                           "coordinator (Q-001). You'll see their reply here — keep going!")
+    policy = ask(client, "Is there a deadline to apply?")["answer"]
+    assert policy.startswith("Good question! Rules like this are set by the programme") and "(Q-002) to confirm" in policy
+    employer = ask_as(client, "What are the weather plans", None, role="employer")["answer"]
+    assert employer.endswith("Thanks for asking!") and "You'll see" not in employer
+    for answer in (r["answer"], policy, employer):
+        assert "I don't know" not in answer and "I never guess" not in answer
+
+
+def test_small_talk_gets_a_short_friendly_reply_and_no_handoff(client):
+    replies = {q: ask(client, q) for q in ("thanks!", "hey, how are you?", "bye")}
+    assert all(r["kind"] == "chat" and r["basis"] == "none" for r in replies.values())
+    assert replies["thanks!"]["answer"].startswith("You're welcome, Layla!")
+    assert "doing well" in replies["hey, how are you?"]["answer"]
+    assert client.get("/api/assistant/questions").json() == []
+
+
+def test_status_note_follows_the_mode(client, monkeypatch):
+    retrieval = client.get("/api/assistant/status").json()
+    assert retrieval["note"] == "Answers come only from approved entries; anything else goes to the coordinator."
+    assert "secrets.env" in retrieval["setup_hint"]
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    llm = client.get("/api/assistant/status").json()
+    assert "general guidance" in llm["note"] and llm["setup_hint"] is None
+    monkeypatch.setenv("ASSISTANT_LLM", "off")
+    off = client.get("/api/assistant/status").json()
+    assert "switched off" in off["note"] and "ASSISTANT_LLM=off" in off["setup_hint"]
+
+
+def test_dismiss_and_discard_are_logged_and_dismiss_needs_an_open_question(client):
+    qid = ask(client, "What are the weather plans")["question_id"]
+    assert client.post(f"/api/assistant/questions/{qid}/dismiss", json=COORD).json()["status"] == "dismissed"
+    assert client.post(f"/api/assistant/questions/{qid}/dismiss", json=COORD).status_code == 409
+    entry = client.post("/api/assistant/entries", json={**COORD, "topic": "Weather", "question": "What are the weather plans?",
+                                                       "answer": "Placements run whatever the weather."}).json()
+    assert client.post(f"/api/assistant/entries/{entry['faq_id']}/discard", json=COORD).json()["discarded"] is True
+    actions = {(e["action"], e["ref"]) for e in client.get("/api/events?limit=50").json()}
+    assert {("assistant_question_dismissed", qid), ("assistant_entry_discarded", entry["faq_id"])} <= actions

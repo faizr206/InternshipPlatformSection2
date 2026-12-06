@@ -53,12 +53,18 @@ export function Loading({ label = "Loading" }: { label?: string }) {
   );
 }
 
-export function ErrorNote({ error }: { error: unknown }) {
+/** A failed load or action, in place. With onRetry it offers "Try again". */
+export function ErrorNote({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   if (!error) return null;
   return (
     <div className="flex items-start gap-2 rounded-ctl border border-bad/20 bg-bad-50 px-3 py-2.5 text-[13px] text-bad" role="alert">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-      {error instanceof Error ? error.message : String(error)}
+      <span className="min-w-0 flex-1">{error instanceof Error ? error.message : String(error)}</span>
+      {onRetry && (
+        <button type="button" onClick={onRetry} className="shrink-0 font-semibold underline hover:no-underline">
+          Try again
+        </button>
+      )}
     </div>
   );
 }
@@ -110,8 +116,9 @@ const LABELS: Record<string, string> = {
 };
 export const statusLabel = (s: string) => LABELS[s] ?? (s.length && s === s.toLowerCase() ? s[0].toUpperCase() + s.slice(1) : s);
 
-export function StatusBadge({ status, className }: { status: string; className?: string }) {
-  return <Badge tone={STATUS_TONES[status] ?? "neutral"} className={className}>{statusLabel(status)}</Badge>;
+/** The status's colour, with its standard label or a page-specific one (`label`). */
+export function StatusBadge({ status, label, className }: { status: string; label?: string; className?: string }) {
+  return <Badge tone={STATUS_TONES[status] ?? "neutral"} className={className}>{label ?? statusLabel(status)}</Badge>;
 }
 
 export function KeyValues({ items }: { items: [string, ReactNode][] }) {

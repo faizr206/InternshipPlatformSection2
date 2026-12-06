@@ -8,8 +8,13 @@
 - The key is the school's: it stays on the server (environment or a secrets file outside the repo, see
   load_env), never reaches the browser, and model calls are capped (limits.py). A capped or switched-off call
   shows the approved text instead.
+- Answer rule (Team P6/P7, Sprint 4, "hybrid, leaning flexible"): an approved entry that fits is the answer,
+  cited, with its text one click away. When none fits, the model may still give friendly general guidance,
+  labelled `basis: general` (never presented as a programme rule). Programme policy topics no approved entry covers
+  always go to the coordinator; otherwise the model's needs_coordinator flag decides. Never a bare "I don't know".
 - Coordinator loop (P01-P03 design, legacy/p01-p03-ipp/src/faq.js): handed-over questions are listed;
   the coordinator replies, or writes an entry that stays pending until approved, then the assistant uses it.
+  Each student's question is kept separately, so every student who asked sees the reply.
 """
 import json
 import os
@@ -28,7 +33,19 @@ router = APIRouter(prefix="/api/assistant", tags=["Assistant"])
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "thinkingmachines/inkling-2-mini"
-GREETING = re.compile(r"^\s*(hi|hello|hey|salam|good (morning|afternoon|evening)|thanks?|thank you)\b[\s!.?]*$", re.I)
+# Small talk gets a short friendly reply instead of a hand-over (matched on the lower-cased question without
+# trailing punctuation).
+SMALL_TALK = [
+    (re.compile(r"(ok(ay)?,? )?(thanks?|thank you|thx|cheers)( (so much|a lot|very much|again))?"),
+     "You're welcome{name}! Ask me anything else about matching, preparing a skill, your placement or your co-op log."),
+    (re.compile(r"(ok(ay)?,? )?(bye|goodbye|see you( later| soon)?)"), "Good luck{name}, and come back any time!"),
+    (re.compile(r"((hi|hello|hey|hiya|salam|marhaba|good (morning|afternoon|evening))( there| all| everyone)?,? ?)?"
+                r"(how are you( doing)?|how's it going)"),
+     "Hi {first}! I'm doing well, thanks for asking. Ask me about internship matching, preparing a skill such as Jira, "
+     "your placement or your co-op log."),
+    (re.compile(r"(hi|hello|hey|hiya|salam|marhaba|good (morning|afternoon|evening))( there| all| everyone)?"),
+     "Hi {first}! Ask me about internship matching, preparing a skill such as Jira, your placement or your co-op log."),
+]
 LIMITS = {"topic": 40, "question": 150, "answer": 500}
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -79,13 +96,15 @@ def llm_config() -> tuple[str | None, str]:
 
 
 SYSTEM = """You are the friendly co-op assistant inside the IPP Coop Platform, a university classroom prototype.
-Students ask you about internships, matching, preparing skills such as Jira, placements, their co-op log, or anything else. Be natural, warm and genuinely helpful, like a good student advisor in a chat.
+Students ask you about internships, matching, preparing skills such as Jira, placements, their co-op log, or anything else. Be warm, encouraging and genuinely helpful, like a good student advisor in a chat. Never answer with a bare "I don't know".
 
-- Answer every message. Greetings and small talk get a short friendly reply.
-- The APPROVED ENTRIES below are the programme's official answers. When one is relevant, base your answer on it, rephrase it naturally, and list its ID in faq_ids.
-- When no entry fits, still help from general knowledge (for example how to prepare for an interview, what Jira is, how to write a good log entry). Leave faq_ids empty.
-- Do not invent university-specific rules such as pay, GPA, credits, visas or deadlines. For those, give general guidance if useful, say the co-op coordinator will confirm, and set needs_coordinator to true.
-- Never approve placements or share information about other students.
+- Greetings and small talk get a short friendly reply.
+- The APPROVED ENTRIES below are the programme's official answers. When one answers the question, base your reply on it, rephrase it naturally, add no rules it does not state, and list its ID in faq_ids.
+- When no entry answers it, still help from general knowledge (for example what Jira is, how to prepare for an interview, how to write a good log entry). Leave faq_ids empty and say in a few words that this is general guidance, not an official programme answer.
+- Be honest about what you are not sure of. Never guess programme rules that no entry states, such as pay, GPA, credits, visas, deadlines, leave or insurance: give general guidance only if it helps, say the co-op coordinator will confirm, and set needs_coordinator to true. Also set it when the student needs a decision about their own case.
+- When needs_coordinator is true, tell the student you've passed the question to the co-op coordinator.
+- Add a brief word of encouragement (a few words, varied).
+- Never approve placements, promise outcomes or share information about other students.
 - Keep replies short: 1 to 5 sentences, plain English, speaking to the student as "you"."""
 
 SCHEMA = {"name": "assistant_reply", "strict": True, "schema": {
@@ -100,8 +119,12 @@ def build_messages(question: str, entries: list[dict]) -> list[dict]:
         f"[{e['faq_id']}] Topic: {e['topic']}\nAnswers questions like: {e['question']}"
         + (f" / {' / '.join(e['alternatives'])}" if e.get("alternatives") else "")
         + f"\nApproved answer: {e['answer']}\nSource: {e['source']}" for e in entries)
+    term = engine.sensitive_term(question)
+    note = (f"\n\nPROGRAMME POLICY TOPIC: {term}. Use an approved entry only if it clearly answers the question. "
+            "Otherwise state no rule: give brief general guidance at most, say it is not an official answer and that "
+            "the co-op coordinator will confirm, and set needs_coordinator to true.") if term else ""
     return [{"role": "system", "content": SYSTEM},
-            {"role": "user", "content": f"APPROVED ENTRIES:\n{blocks}\n\nSTUDENT QUESTION:\n{question}"}]
+            {"role": "user", "content": f"APPROVED ENTRIES:\n{blocks}\n\nSTUDENT QUESTION:\n{question}{note}"}]
 
 
 def validate_reply(raw: str, sent_ids: set[str]) -> dict:
@@ -143,10 +166,11 @@ def normalize(question: str) -> str:
 
 
 def hand_over(conn, question: str, role: str, student_id: str | None, reason: str) -> str:
-    """Record a question for the coordinator; repeats of the same question are counted, not duplicated."""
+    """Record a question for the coordinator. The same student asking again is counted, not duplicated; another
+    student asking the same question gets a record of their own, so the reply reaches them too."""
     key = normalize(question)
-    row = conn.execute("SELECT question_id FROM assistant_questions WHERE normalized = ? AND status = 'open'",
-                       (key,)).fetchone()
+    row = conn.execute("SELECT question_id FROM assistant_questions WHERE normalized = ? AND student_id IS ? "
+                       "AND status = 'open'", (key, student_id)).fetchone()
     if row:
         conn.execute("UPDATE assistant_questions SET count = count + 1, last_asked_at = ? WHERE question_id = ?",
                      (now(), row["question_id"]))
@@ -170,17 +194,62 @@ class AskIn(BaseModel):
 def status():
     """Mode and model-call usage. Never includes the key."""
     key, model = llm_config()
+    has_key = bool(os.environ.get("OPENROUTER_API_KEY"))
     if key:
-        note = "Answers come only from approved entries."
-    elif os.environ.get("OPENROUTER_API_KEY"):
-        note = "Answers come only from approved entries. The model is switched off (ASSISTANT_LLM=off)."
+        note = ("A model rephrases the approved answers and cites them. When none fits, it may give general guidance, "
+                "labelled as such, and programme rules go to the coordinator.")
+    elif has_key:
+        note = ("The model is switched off on this server, so answers come only from approved entries; anything "
+                "else goes to the coordinator.")
     else:
-        note = ("Answers come only from approved entries. Put OPENROUTER_API_KEY in the server's secrets file "
-                "(~/.config/coop-platform/secrets.env) to let a model rephrase them.")
+        note = "Answers come only from approved entries; anything else goes to the coordinator."
+    setup_hint = (None if key else
+                  "ASSISTANT_LLM=off is set on the server: remove it and restart to use the model." if has_key else
+                  "To let a model rephrase answers, put OPENROUTER_API_KEY in the server's secrets file "
+                  "(~/.config/coop-platform/secrets.env) and restart.")
     with db.connect() as conn:
         return {"mode": "llm" if key else "retrieval", "model": model if key else None,
                 "approved_entries": len(approved_entries(conn)), "llm_enabled": limits.enabled(),
-                **LIMITER.usage(), "note": note}
+                **LIMITER.usage(), "note": note, "setup_hint": setup_hint}
+
+
+def small_talk(question: str, first_name: str | None) -> str | None:
+    text = " ".join(re.sub(r"[\s!.?]+$", "", question.strip().lower()).split())
+    for pattern, reply in SMALL_TALK:
+        if text and pattern.fullmatch(text):
+            return reply.format(name=f", {first_name}" if first_name else "", first=first_name or "there")
+    return None
+
+
+def handoff_text(guard: str | None, question_id: str, student_id: str | None) -> str:
+    """Warm and honest: there is no approved answer yet, so a person will answer (never a bare "I don't know")."""
+    if guard == "policy":
+        text = ("Good question! Rules like this are set by the programme, and there's no approved answer for it yet, "
+                f"so I've passed it to the co-op coordinator ({question_id}) to confirm.")
+    else:
+        text = f"Good question! There's no approved answer for this yet, so I've passed it to the co-op coordinator ({question_id})."
+    return text + (" You'll see their reply here — keep going!" if student_id else " Thanks for asking!")
+
+
+def model_answer(conn, body, base: dict, result: dict, reply: dict, sent: list[dict], model: str) -> dict:
+    """The model's reply, labelled by what it rests on. Policy topics no approved entry covers always go to the
+    coordinator; otherwise the model's needs_coordinator flag decides."""
+    ids = list(dict.fromkeys(reply["faq_ids"]))
+    cited = [e for i in ids for e in sent if e["faq_id"] == i]
+    if not cited and result["kind"] == "answer" and result["entry"]:
+        cited = [result["entry"]]  # retrieval was confident: show that approved entry even if the model did not cite it
+    policy = result["guard"] == "policy"
+    question_id = None
+    if policy or reply["needs_coordinator"]:
+        reason = result["reason"] if policy else (reply["reason"] or "The model asked the coordinator to confirm.")
+        question_id = hand_over(conn, base["question"], body.role, body.student_id, reason)
+    ids = [e["faq_id"] for e in cited]
+    return {**base, "kind": "handoff" if question_id else "answer", "mode": "llm", "model": model,
+            "basis": "approved" if cited else "general", "answer": reply["answer"], "faq_ids": ids,
+            "faq_id": ids[0] if ids else None,
+            "source": "; ".join(f"{e['faq_id']}: {e['source']}" for e in cited) or None,
+            "approved_text": [{"faq_id": e["faq_id"], "answer": e["answer"]} for e in cited],
+            "confident": bool(cited), "question_id": question_id}
 
 
 @router.post("/ask")
@@ -198,20 +267,20 @@ def ask(body: AskIn, request: Request):
                 "reason": result["reason"], "faq_id": None, "faq_ids": [], "question_id": None}
 
         if result["kind"] == "refused":
-            return {**base, "kind": "refused", "mode": "retrieval", "confident": False, "source": None,
+            return {**base, "kind": "refused", "mode": "retrieval", "basis": "none", "confident": False, "source": None,
                     "answer": "Please don't share personal details such as emails, phone numbers or IDs here. "
                               "Ask your question without them."}
-        if GREETING.match(question):  # greetings and thanks get a short reply instead of a hand-over
-            name = student["display_name"].split()[0] if student else "there"
-            return {**base, "kind": "chat", "mode": "retrieval", "confident": True, "source": None,
-                    "answer": f"Hi {name}! Ask me about internship matching, preparing a skill such as Jira, "
-                              "your placement or your co-op log."}
+        chat = small_talk(question, student["display_name"].split()[0] if student else None)
+        if chat:
+            return {**base, "kind": "chat", "mode": "retrieval", "basis": "none", "confident": True, "source": None,
+                    "answer": chat}
 
         key, model = llm_config()
-        refused = LIMITER.acquire(limits.client_key(request)) if key and result["guard"] != "privacy" else None
+        use_model = bool(key) and result["guard"] != "privacy"
+        refused = LIMITER.acquire(limits.client_key(request)) if use_model else None
         if refused:
             base["reason"] += f" (Model limit reached: {refused}; approved text shown.)"
-        elif key and result["guard"] != "privacy":
+        elif use_model:
             sent = engine.candidates(question, entries)
             try:
                 reply = ask_model(question, sent, key, model)
@@ -219,26 +288,16 @@ def ask(body: AskIn, request: Request):
                 reply = None
                 base["reason"] += f" (Model unavailable: {type(error).__name__}; approved text shown.)"
             if reply and reply["answer"]:
-                question_id = (hand_over(conn, question, body.role, body.student_id, reply["reason"] or "Model flagged it")
-                               if reply["needs_coordinator"] else None)
-                cited = [e for e in sent if e["faq_id"] in reply["faq_ids"]]
-                return {**base, "kind": "handoff" if question_id else "answer", "mode": "llm", "model": model,
-                        "answer": reply["answer"], "faq_ids": reply["faq_ids"],
-                        "faq_id": reply["faq_ids"][0] if reply["faq_ids"] else None,
-                        "source": "; ".join(f"{e['faq_id']}: {e['source']}" for e in cited) or None,
-                        "approved_text": [{"faq_id": e["faq_id"], "answer": e["answer"]} for e in cited],
-                        "confident": bool(cited), "question_id": question_id}
+                return model_answer(conn, body, base, result, reply, sent, model)
 
         if result["kind"] == "answer":
             entry = result["entry"]
-            return {**base, "kind": "answer", "mode": "retrieval", "confident": True, "answer": entry["answer"],
-                    "faq_id": entry["faq_id"], "faq_ids": [entry["faq_id"]], "source": entry["source"],
-                    "topic": entry["topic"]}
+            return {**base, "kind": "answer", "mode": "retrieval", "basis": "approved", "confident": True,
+                    "answer": entry["answer"], "faq_id": entry["faq_id"], "faq_ids": [entry["faq_id"]],
+                    "source": entry["source"], "topic": entry["topic"]}
         question_id = hand_over(conn, question, body.role, body.student_id, result["reason"])
-        return {**base, "kind": "handoff", "mode": "retrieval", "confident": False, "source": None,
-                "question_id": question_id,
-                "answer": "I don't have an approved answer for that yet, so I've passed your question to the co-op "
-                          f"coordinator ({question_id}). You'll see the reply here."}
+        return {**base, "kind": "handoff", "mode": "retrieval", "basis": "none", "confident": False, "source": None,
+                "question_id": question_id, "answer": handoff_text(result["guard"], question_id, body.student_id)}
 
 
 @router.get("/faq")
@@ -306,9 +365,13 @@ def reply(question_id: str, body: ReplyIn):
 @router.post("/questions/{question_id}/dismiss", status_code=201)
 def dismiss(question_id: str, body: Actor):
     require_role(body.actor_role, "coordinator", "dismiss a question")
+    who = actor("coordinator", body.actor_name)
     with db.connect() as conn:
-        _question(conn, question_id)
+        if _question(conn, question_id)["status"] != "open":
+            raise HTTPException(409, f"{question_id} is already closed.")
         conn.execute("UPDATE assistant_questions SET status = 'dismissed' WHERE question_id = ?", (question_id,))
+        log_event(conn, "P06", "coordinator", who, "assistant_question_dismissed",
+                  f"{who} dismissed handed-over question {question_id}", question_id)
         return dict(_question(conn, question_id))
 
 
@@ -378,6 +441,7 @@ def approve(faq_id: str, body: Actor):
 @router.post("/entries/{faq_id}/discard", status_code=201)
 def discard(faq_id: str, body: Actor):
     require_role(body.actor_role, "coordinator", "discard an assistant answer")
+    who = actor("coordinator", body.actor_name)
     with db.connect() as conn:
         row = conn.execute("SELECT status FROM assistant_entries WHERE faq_id = ?", (faq_id,)).fetchone()
         if not row:
@@ -385,4 +449,6 @@ def discard(faq_id: str, body: Actor):
         if row["status"] != "pending":
             raise HTTPException(409, "Only a pending entry can be discarded.")
         conn.execute("DELETE FROM assistant_entries WHERE faq_id = ?", (faq_id,))
+        log_event(conn, "P06", "coordinator", who, "assistant_entry_discarded",
+                  f"{who} discarded pending assistant entry {faq_id}", faq_id)
         return {"faq_id": faq_id, "discarded": True}

@@ -2,8 +2,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as endpoints from "@/api/endpoints";
 import * as modules from "@/api/modules";
-import type { Evaluation, Listing, Recommendation } from "@/api/modules";
+import type { AssistantQuestion, AssistantStatus, Evaluation, Listing, Recommendation } from "@/api/modules";
+import type { AssistantAnswer } from "@/api/types";
 import { STORAGE_KEY } from "@/context/DemoContext";
 import { renderApp } from "./render";
 
@@ -27,6 +29,105 @@ beforeEach(() => {
   vi.spyOn(modules.p04, "mine").mockResolvedValue([]);
   vi.spyOn(modules.p05, "runs").mockResolvedValue([]);
   vi.spyOn(modules.records, "people").mockRejectedValue(new Error("offline"));
+});
+
+describe("Assistant (P06)", () => {
+  const reply = (extra: Partial<AssistantAnswer>): AssistantAnswer => ({
+    answer: "", source: null, mode: "llm", confident: false, kind: "answer", basis: "general", question_id: null, ...extra,
+  });
+  const openDrawer = async () => {
+    await userEvent.click(screen.getAllByRole("button", { name: /assistant/i })[0]);
+    return screen.findByRole("dialog", { name: "Assistant" });
+  };
+  const askIn = (dialog: HTMLElement, q: string) => userEvent.type(within(dialog).getByLabelText("Your question"), `${q}{Enter}`);
+
+  it("labels each answer by what it rests on; the approved text is one click away (P6-01)", async () => {
+    as("student");
+    vi.spyOn(endpoints.api, "askAssistant")
+      .mockResolvedValueOnce(reply({
+        answer: "The university confirms it after the employer's offer.", basis: "approved", confident: true, faq_id: "FAQ-02",
+        source: "FAQ-02: Binder shared data", approved_text: [{ faq_id: "FAQ-02", answer: "A recommendation is decision support only." }],
+      }))
+      .mockResolvedValueOnce(reply({ answer: "Many placements are paid, but it isn't an official answer.", kind: "handoff", question_id: "Q-001" }))
+      .mockResolvedValueOnce(reply({ answer: "Jira is a tool teams use to track work. Keep going!" }));
+    renderApp();
+    const dialog = await openDrawer();
+
+    await askIn(dialog, "Who approves my placement?");
+    expect(await within(dialog).findByText("FAQ-02: Binder shared data")).toBeInTheDocument();
+    expect(within(dialog).getByText("AI-written from approved text")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByText("Show the approved answer"));
+    expect(within(dialog).getByText("A recommendation is decision support only.")).toBeVisible();
+    expect(within(dialog).queryByText(/Sent to coordinator/)).not.toBeInTheDocument();
+
+    await askIn(dialog, "Are co-op students paid?");
+    expect(await within(dialog).findByText("Sent to coordinator · Q-001")).toBeInTheDocument();
+    expect(within(dialog).getByText("General guidance — not an approved programme answer")).toBeInTheDocument();
+
+    await askIn(dialog, "What is Jira?");
+    expect(await within(dialog).findByText(/Jira is a tool/)).toBeInTheDocument();
+    expect(within(dialog).getAllByText("General guidance — not an approved programme answer")).toHaveLength(2);
+    expect(within(dialog).getAllByText(/Sent to coordinator/)).toHaveLength(1); // only a real hand-over says so
+    expect(within(dialog).queryByText(/never guess/)).not.toBeInTheDocument();
+  });
+
+  it("keeps a failed question in the chat with Try again, and no error toast", async () => {
+    as("student");
+    const ask = vi.spyOn(endpoints.api, "askAssistant")
+      .mockRejectedValueOnce(new Error("Service unavailable"))
+      .mockResolvedValueOnce(reply({ answer: "Yes. Placements are on site.", mode: "retrieval", basis: "approved", source: "FAQ-13 source" }));
+    renderApp();
+    const dialog = await openDrawer();
+    await askIn(dialog, "Are placements on site?");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Couldn't get an answer: Service unavailable");
+    expect(screen.queryByText("Not done")).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+    expect(await within(dialog).findByText("Yes. Placements are on site.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
+    expect(ask).toHaveBeenNthCalledWith(2, "Are placements on site?", "student", "COOP-B001");
+    expect(within(dialog).getAllByText("Are placements on site?")).toHaveLength(1); // the question is not repeated
+  });
+
+  it("shows the student the coordinator's reply in the chat and on the page", async () => {
+    as("student");
+    const answered: AssistantQuestion = {
+      question_id: "Q-001", question: "Are co-op students paid?", asked_by_role: "student", student_id: "COOP-B001", reason: "policy",
+      count: 1, last_asked_at: "2026-12-06T10:00:00Z", status: "answered", reply: "Pay depends on the employer's offer.", replied_by: "Sara Al Hammadi",
+    };
+    const questions = vi.spyOn(modules.assistant, "questions").mockResolvedValue([answered]);
+    renderApp("/assistant");
+    expect(await screen.findByRole("tab", { name: "Your questions (1)" })).toBeInTheDocument();
+    const dialog = await openDrawer();
+    expect(await within(dialog).findByText("Pay depends on the employer's offer.")).toBeVisible();
+    expect(within(dialog).getByText(/Your questions for the coordinator \(1\) · 1 answered/)).toBeInTheDocument();
+    expect(questions).toHaveBeenCalledWith("", "COOP-B001");
+  });
+
+  it("shows the coordinator today's model calls and the note for the current mode", async () => {
+    as("coordinator");
+    const status: AssistantStatus = {
+      mode: "llm", model: "test-model", approved_entries: 19, llm_enabled: true, llm_calls_today: 12, daily_cap: 300, per_minute: 8,
+      note: "A model rephrases the approved answers and cites them.", setup_hint: null,
+    };
+    vi.spyOn(modules.assistant, "status").mockResolvedValue(status);
+    vi.spyOn(modules.assistant, "questions").mockResolvedValue([]);
+    vi.spyOn(modules.assistant, "entries").mockResolvedValue([]);
+    vi.spyOn(modules.assistant, "faq").mockResolvedValue([]);
+    renderApp("/assistant");
+    expect(await screen.findByText(/A model rephrases the approved answers/)).toBeInTheDocument();
+    expect(screen.getByText("12 of 300")).toBeInTheDocument();
+    expect(await screen.findByText("Nothing waiting.")).toBeInTheDocument();
+  });
+
+  it("says when the approved answers fail to load and offers Try again", async () => {
+    as("student");
+    vi.spyOn(modules.assistant, "faq").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
+    renderApp("/assistant");
+    expect(await screen.findByText("Couldn't load the approved answers: offline")).toBeInTheDocument();
+    expect(screen.queryByText(/Model calls today/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No approved answers yet.")).toBeInTheDocument();
+  });
 });
 
 describe("Matching (P05)", () => {

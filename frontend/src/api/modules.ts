@@ -195,12 +195,15 @@ export const p07 = {
 };
 
 // ---------- Assistant (coordinator side) and records ----------
-export interface AssistantQuestion { question_id: string; question: string; asked_by_role: string; student_id: string | null; reason: string; count: number; last_asked_at: string; status: string; reply: string | null; replied_by: string | null }
+export interface AssistantQuestion { question_id: string; question: string; asked_by_role: string; student_id: string | null; reason: string; count: number; last_asked_at: string; status: string; reply: string | null; replied_by: string | null; replied_at?: string | null }
+/** Never contains the key. setup_hint is for the coordinator (how to switch the model on). */
+export interface AssistantStatus { mode: "retrieval" | "llm"; model: string | null; approved_entries: number; llm_enabled: boolean; llm_calls_today: number; daily_cap: number; per_minute: number; note: string; setup_hint: string | null }
 export interface AssistantEntry { faq_id: string; topic: string; question: string; answer: string; status: string; created_by: string; approved_by: string | null; source?: string; team?: string }
 export const assistant = {
-  status: () => request<{ mode: string; model: string | null; approved_entries: number; note: string }>("/api/assistant/status"),
+  status: () => request<AssistantStatus>("/api/assistant/status"),
   faq: () => request<AssistantEntry[]>("/api/assistant/faq"),
-  questions: (status = "") => request<AssistantQuestion[]>("/api/assistant/questions", { query: { status } }),
+  questions: (status = "", studentId = "") =>
+    request<AssistantQuestion[]>("/api/assistant/questions", { query: { status: status || undefined, student_id: studentId || undefined } }),
   entries: (status = "") => request<AssistantEntry[]>("/api/assistant/entries", { query: { status } }),
   reply: (qid: string, reply: string) => post(`/api/assistant/questions/${qid}/reply`, act("coordinator", { reply })),
   dismiss: (qid: string) => post(`/api/assistant/questions/${qid}/dismiss`, act("coordinator")),
