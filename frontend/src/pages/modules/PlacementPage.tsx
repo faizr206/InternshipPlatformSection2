@@ -4,13 +4,26 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { p07, type LogEntry, type P07Record } from "@/api/modules";
 import type { Role } from "@/api/types";
-import { Field, Input, InlineForm, KeyValues, Loading, NativeSelect, Notice, Section, StatusBadge, TextArea, Timeline, fmtDate, useAction } from "@/components/kit";
-import { Badge, Button, Card, EmptyState, Tabs, TabsContent, TabsList, TabsTrigger, buttonStyles } from "@/components/ui";
+import { ErrorNote, Field, Input, InlineForm, KeyValues, Loading, NativeSelect, Notice, Section, StatusBadge, TextArea, Timeline, fmtDate, useAction } from "@/components/kit";
+import { Badge, Button, Card, EmptyState, Tabs, TabsContent, TabsList, TabsTrigger, buttonStyles, type Tone } from "@/components/ui";
 import { useDemo } from "@/context/DemoContext";
+
+/** Outcome levels in plain words ("none" means no evidence yet, not a failed outcome). */
+const LEVEL_LABELS: Record<string, string> = { none: "Not yet evidenced", developing: "Developing", achieved: "Achieved" };
+const LEVEL_TONES: Record<string, Tone> = { none: "neutral", developing: "blue", achieved: "ok" };
+const levelLabel = (level: string) => LEVEL_LABELS[level] ?? level;
+const LevelBadge = ({ level }: { level: string }) => <Badge tone={LEVEL_TONES[level] ?? "neutral"}>{levelLabel(level)}</Badge>;
 
 export default function PlacementPage() {
   const { role, studentId } = useDemo();
   const rec = useQuery({ queryKey: ["p07", studentId, role], queryFn: () => p07.record(studentId, role) });
+  if (rec.isError)
+    return (
+      <div className="space-y-2">
+        <ErrorNote error={`Couldn't load the placement record: ${rec.error instanceof Error ? rec.error.message : String(rec.error)}`} />
+        <Button size="sm" onClick={() => rec.refetch()}>Try again</Button>
+      </div>
+    );
   if (!rec.data) return <Loading />;
   const r = rec.data;
   if (!r.placement) {
@@ -151,10 +164,10 @@ function LogCard({ l, role }: { l: LogEntry; role: Role }) {
   const action = useAction();
   const [revising, setRevising] = useState(false);
   const [text, setText] = useState(l.versions.at(-1)!.text);
-  const items: { at: string; title: string; body: React.ReactNode; tone?: "warn" | "ok" }[] = [
-    ...l.versions.map((x) => ({ at: x.at, title: `Version ${x.v}`, body: <>{x.text}{x.evidence.length > 0 && <span className="text-muted"> · evidence {x.evidence.join(", ")}</span>}</> })),
-    ...l.feedback.map((f) => ({ at: f.at, title: `${f.by}: ${f.type === "request" ? "asked for more detail" : "note"}`, body: <>{f.text}</>, tone: f.type === "request" ? "warn" as const : "ok" as const })),
-  ].sort((a, b) => a.at.localeCompare(b.at));
+  const items: { seq?: number; at: string; title: string; body: React.ReactNode; tone?: "warn" | "ok" }[] = [
+    ...l.versions.map((x) => ({ seq: x.seq, at: x.at, title: `Version ${x.v}`, body: <>{x.text}{x.evidence.length > 0 && <span className="text-muted"> · evidence {x.evidence.join(", ")}</span>}</> })),
+    ...l.feedback.map((f) => ({ seq: f.seq, at: f.at, title: `${f.by}: ${f.type === "request" ? "asked for more detail" : "note"}`, body: <>{f.text}</>, tone: f.type === "request" ? "warn" as const : "ok" as const })),
+  ].sort((a, b) => (a.seq != null && b.seq != null ? a.seq - b.seq : a.at.localeCompare(b.at))); // seq: recording order
   return (
     <Section title={<>{l.log_id} · week {l.week}{l.period === "P2" && <Badge tone="neutral" className="ml-2">Period 2 · not counted for Period 1</Badge>}</>}
       subtitle={`${fmtDate(l.date)}${l.goal_id ? ` · supports ${l.goal_id}` : ""}`} action={<StatusBadge status={l.status} />}>
@@ -183,6 +196,9 @@ function Progress({ r, role }: { r: P07Record; role: Role }) {
   const [level, setLevel] = useState("developing");
   const [ev, setEv] = useState<string[]>([]);
   const [act, setAct] = useState({ text: "", owner: "student", due: r.today });
+  const canUse = (e: NonNullable<P07Record["evidence"]>[number]) => e.usable ?? (e.in_period || e.source === "P06");
+  const usableEvidence = (r.evidence ?? []).filter(canUse);
+  const otherEvidence = (r.evidence ?? []).filter((e) => !canUse(e));
   return (
     <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
       <div className="space-y-5">
@@ -190,7 +206,7 @@ function Progress({ r, role }: { r: P07Record; role: Role }) {
           <ul className="space-y-3">
             {r.judgements?.map((j) => (
               <li key={j.outcome_id} className="rounded-ctl border border-line p-3 text-[13px]">
-                <div className="flex flex-wrap items-center gap-2"><strong>{j.outcome_id}</strong> {j.name} <StatusBadge status={j.level} />
+                <div className="flex flex-wrap items-center gap-2"><strong>{j.outcome_id}</strong> {j.name} <LevelBadge level={j.level} />
                   {j.evidence_missing && <Badge tone="warn">Evidence missing</Badge>}
                   {role === "advisor" && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => { setJudging(j.outcome_id); setLevel(j.level === "none" ? "developing" : j.level); setEv(j.evidence); }}>Record judgement</Button>}
                 </div>
@@ -198,11 +214,17 @@ function Progress({ r, role }: { r: P07Record; role: Role }) {
                 {judging === j.outcome_id && (
                   <div className="mt-2 space-y-2">
                     <NativeSelect aria-label="Level" value={level} onChange={(e) => setLevel(e.target.value)}><option value="none">Not yet evidenced</option><option value="developing">Developing</option><option value="achieved">Achieved</option></NativeSelect>
-                    <div className="flex flex-wrap gap-2">{r.evidence?.map((e) => (
+                    <div className="flex flex-wrap gap-2">{usableEvidence.map((e) => (
                       <label key={e.evidence_id} className="inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-1 text-[12px]">
                         <input type="checkbox" checked={ev.includes(e.evidence_id)} onChange={() => setEv(ev.includes(e.evidence_id) ? ev.filter((x) => x !== e.evidence_id) : [...ev, e.evidence_id])} />
-                        {e.evidence_id}{!e.in_period && e.source !== "P06" && " (outside period)"}
+                        {e.evidence_id}{e.source === "P06" && " (reviewed in P06)"}
                       </label>))}</div>
+                    {usableEvidence.length === 0 && <p className="text-[12px] text-muted">No evidence from {r.period?.label ?? "this period"} yet.</p>}
+                    {otherEvidence.length > 0 && (
+                      <p className="text-[12px] text-muted">
+                        Not usable for {r.period?.label ?? "this period"}: {otherEvidence.map((e) => `${e.evidence_id} (${fmtDate(e.date)})`).join(", ")}
+                      </p>
+                    )}
                     <Button size="sm" variant="primary" disabled={action.pending} onClick={() => action.run(() => p07.judge(p.placement_id, j.outcome_id, level, ev), `${j.outcome_id} recorded`, () => setJudging(null))}>Save</Button>
                   </div>
                 )}
@@ -280,10 +302,11 @@ function Final({ r, role }: { r: P07Record; role: Role }) {
           </div>
         ) : <p className="text-[13px] text-muted">Not given yet.</p>}
       </Section>
-      <Section icon={<Trophy className="h-4 w-4" />} title="Academic advisor's final review" subtitle="An outcome is achieved only with evidence from this period (or reviewed P06 evidence)">
+      <Section icon={<Trophy className="h-4 w-4" />} title="Academic advisor's final review"
+        subtitle={`For ${r.period?.label ?? "Period 1"} (${fmtDate(r.period?.start ?? p.period_start)} – ${fmtDate(r.period?.end ?? p.period_end)}). An outcome is achieved only with evidence from this period, or reviewed P06 evidence`}>
         {r.final?.advisor ? (
           <div className="space-y-2 text-[13px]">
-            <div className="flex flex-wrap gap-1.5">{Object.entries(r.final.advisor.outcomes).map(([lo, lv]) => <Badge key={lo} tone={lv === "achieved" ? "ok" : lv === "developing" ? "blue" : "neutral"}>{lo}: {lv}</Badge>)}</div>
+            <div className="flex flex-wrap gap-1.5">{Object.entries(r.final.advisor.outcomes).map(([lo, lv]) => <Badge key={lo} tone={LEVEL_TONES[lv] ?? "neutral"}>{lo}: {levelLabel(lv)}</Badge>)}</div>
             <p>{r.final.advisor.summary}</p><p><strong>Next period goal:</strong> {r.final.advisor.next_goal}</p>
             <p className="text-muted">{r.final.advisor.by} · {fmtDate(r.final.advisor.at)}</p>
           </div>

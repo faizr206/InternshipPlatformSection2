@@ -181,8 +181,11 @@ def test_p07_ac4_final_review_rules(client):
     late = log(client, pid, "Planned the night-shift dashboard for the next period with ops.",
                new_evidence_title="Night-shift plan (Period 2)").json()          # EV-0102, Period 2
     assert late["period"] == "P2"
-    client.put(f"/api/p07/placements/{pid}/judgements/LO1", json={**ADV, "level": "achieved", "evidence_ids": ["EV-0101"]})
-    client.put(f"/api/p07/placements/{pid}/judgements/LO2", json={**ADV, "level": "developing", "evidence_ids": ["EV-0102"]})
+    assert client.put(f"/api/p07/placements/{pid}/judgements/LO1",
+                      json={**ADV, "level": "achieved", "evidence_ids": ["EV-0101"]}).status_code == 200
+    # Period 2 evidence is refused when the judgement is recorded (Sprint 4); the final review still checks.
+    refused = client.put(f"/api/p07/placements/{pid}/judgements/LO2", json={**ADV, "level": "developing", "evidence_ids": ["EV-0102"]})
+    assert refused.status_code == 422 and "EV-0102" in refused.json()["detail"]["errors"]["evidence_ids"]
     assert client.post(f"/api/p07/placements/{pid}/employer-feedback", json={**SUP, "text": "Good work", "would_host": "yes"}).status_code == 422
     fb = client.post(f"/api/p07/placements/{pid}/employer-feedback", json={
         **SUP, "would_host": "yes", "text": "Layla delivered a dashboard the team now uses every week and presented well."}).json()
@@ -192,13 +195,56 @@ def test_p07_ac4_final_review_rules(client):
              "next_goal": "Own one analysis end to end"}
     bad = client.post(f"/api/p07/placements/{pid}/final-review",
                       json={**final, "outcomes": {"LO1": "achieved", "LO2": "achieved", "LO3": "none", "LO4": "none"}})
-    assert bad.status_code == 422 and "LO2" in bad.json()["detail"]["errors"]["rule"]  # only Period 2 evidence
+    assert bad.status_code == 422 and "LO2" in bad.json()["detail"]["errors"]["rule"]  # no Period 1 evidence
     incomplete = client.post(f"/api/p07/placements/{pid}/final-review", json={**final, "outcomes": {"LO1": "achieved"}})
     assert "outcomes" in incomplete.json()["detail"]["errors"]
     ok = client.post(f"/api/p07/placements/{pid}/final-review",
                      json={**final, "outcomes": {"LO1": "achieved", "LO2": "developing", "LO3": "none", "LO4": "none"}}).json()
     assert ok["advisor"]["period"] == "P1" and ok["employer"]["text"].startswith("Layla")  # kept separately
     assert client.post(f"/api/p07/placements/{pid}/final-review", json={**final, "outcomes": ok["advisor"]["outcomes"]}).status_code == 409
+
+
+def test_p07_ac4_judgement_refuses_evidence_from_outside_the_period(client):
+    pid = agreed(client)
+    today(client, "2027-02-18")
+    log(client, pid, new_evidence_title="OTP dashboard v1")                                  # EV-0101, in period
+    today(client, "2027-06-02")
+    log(client, pid, "Planned the night-shift dashboard for the next period with ops.",
+        new_evidence_title="Night-shift plan (Period 2)")                                      # EV-0102, Period 2
+    later = client.put(f"/api/p07/placements/{pid}/judgements/LO1", json={**ADV, "level": "developing", "evidence_ids": ["EV-0102"]})
+    assert later.status_code == 422
+    assert "2027-02-01 to 2027-05-31" in later.json()["detail"]["errors"]["evidence_ids"]
+    today(client, "2027-02-10")  # the demo date moved back: evidence dated after it cannot be used yet
+    assert client.put(f"/api/p07/placements/{pid}/judgements/LO1",
+                      json={**ADV, "level": "developing", "evidence_ids": ["EV-0101"]}).status_code == 422
+    today(client, "2027-03-01")
+    assert client.put(f"/api/p07/placements/{pid}/judgements/LO1",
+                      json={**ADV, "level": "developing", "evidence_ids": ["EV-0101"]}).status_code == 200
+    usable = {e["evidence_id"]: e["usable"] for e in client.get(f"/api/p07/students/{LAYLA}?viewer_role=advisor").json()["evidence"]}
+    assert usable == {"EV-0101": True, "EV-0102": False}
+
+
+def test_p07_ac1_same_day_history_keeps_recording_order(client):
+    """On one demo day: entry, request, revision, acknowledgement. The dates tie, so seq keeps the order."""
+    pid = agreed(client)
+    today(client, "2027-02-18")
+    log(client, pid)
+    client.post("/api/p07/logs/LOG-01/request-detail", json={**SUP, "text": "Say who uses the sources and why."})
+    client.post("/api/p07/logs/LOG-01/revise", json={**S, "text": "Mapped the four on-time performance sources that "
+                                                                  "duty managers use and agreed a Monday cut-off."})
+    entry = client.post("/api/p07/logs/LOG-01/acknowledge", json=SUP).json()
+    history = sorted([(v["seq"], f"version {v['v']}") for v in entry["versions"]] +
+                     [(f["seq"], f["type"]) for f in entry["feedback"]])
+    assert history == [(1, "version 1"), (2, "request"), (3, "version 2"), (4, "note")]
+    assert {v["at"] for v in entry["versions"]} | {f["at"] for f in entry["feedback"]} == {"2027-02-18"}
+
+
+def test_p07_goal_changes_are_logged(client):
+    pid = with_placement(client)
+    client.post(f"/api/p07/placements/{pid}/agreement/goals", json={**S, "text": GOALS[0][0], "outcomes": GOALS[0][1]})
+    client.post(f"/api/p07/placements/{pid}/agreement/goals/G1/remove", json=S)
+    events = [(e["action"], e["actor"], e["ref"]) for e in client.get("/api/events?module=P07").json()]
+    assert ("goal_added", "Layla Hassan", pid) in events and ("goal_removed", "Layla Hassan", pid) in events
 
 
 def test_reviewed_p06_evidence_counts_for_achieved(client):
