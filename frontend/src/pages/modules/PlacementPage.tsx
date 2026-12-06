@@ -455,13 +455,14 @@ function GoalTrace({ r }: { r: P07Record }) {
   const current = steps.findIndex((s) => !s.reached);
   return (
     <Section icon={<Route className="h-4 w-4" />} title={goal ? `Goal ${goal.goal_id} through the period` : "Goals through the period"}
-      subtitle={goal?.text ?? "Shows one goal from agreement to final review"}
-      action={goals.length > 1 && (
-        <div role="group" aria-label="Goal" className="flex gap-1">
-          {goals.map((g) => <Button key={g.goal_id} size="sm" variant={g.goal_id === goal?.goal_id ? "primary" : "ghost"} aria-pressed={g.goal_id === goal?.goal_id} onClick={() => setPicked(g.goal_id)}>{g.goal_id}</Button>)}
-        </div>
-      )}>
-      {!goal ? <p className="text-[13px] text-muted">No learning goals yet.</p> : (
+      subtitle={goal?.text ?? "Shows one goal from agreement to final review"}>
+      {!goal ? <p className="text-[13px] text-muted">No learning goals yet.</p> : (<>
+        {/* In the body, not the header: at 375px header buttons squeeze the goal text into a narrow column. */}
+        {goals.length > 1 && (
+          <div role="group" aria-label="Goal" className="mb-3 flex flex-wrap gap-1">
+            {goals.map((g) => <Button key={g.goal_id} size="sm" variant={g.goal_id === goal.goal_id ? "primary" : "ghost"} aria-pressed={g.goal_id === goal.goal_id} onClick={() => setPicked(g.goal_id)}>{g.goal_id}</Button>)}
+          </div>
+        )}
         <ol aria-label={`Goal ${goal.goal_id} trace`} className="space-y-3">
           {steps.map((s, i) => (
             <li key={s.label} className="flex gap-3 text-[13px]">
@@ -479,7 +480,7 @@ function GoalTrace({ r }: { r: P07Record }) {
             </li>
           ))}
         </ol>
-      )}
+      </>)}
     </Section>
   );
 }
