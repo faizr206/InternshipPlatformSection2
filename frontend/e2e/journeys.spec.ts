@@ -2,6 +2,7 @@
  * The cross-team demo journeys, driven through the real UI on the real backend (docs/PLAN.md "Target demo").
  * Each test switches the simulated role the way "Demo as" does and checks what the next team sees.
  */
+import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { openAs, reset, toast } from "./helpers";
 
@@ -118,4 +119,44 @@ test("P04 → P07: application, offer, university confirmation, then the placeme
   await openAs(page, "student", "/placement");
   await expect(page.getByText("Dr. Ahmed Youssef")).toBeVisible();
   await expect(page.getByText("Shared with staff only")).toBeVisible(); // supervisor contact hidden from students
+});
+
+test("P07 end of Period 1: the advisor follows the next step, traces the goals and records the final review", async ({ page }) => {
+  await reset(page, "end");
+
+  await openAs(page, "advisor", "/placement");
+  await expect(page.getByText("Your placements (1)")).toBeVisible();
+  await expect(page.getByText("Your move")).toBeVisible();
+  await page.getByRole("button", { name: "Open Final review" }).click();
+
+  const g1 = page.getByRole("list", { name: "Goal G1 trace" });
+  await expect(g1.getByText(/LOG-02 revised after feedback/)).toBeVisible(); // the revised log
+  await expect(g1.getByText("ACT-01, ACT-02 closed")).toBeVisible(); // the midpoint actions
+  await expect(page.getByRole("listitem").filter({ hasText: "Period 2 work" })).toContainText("EV-0105"); // outside this period
+
+  // The final review tab at phone width (the accessibility suite only opens each page's first tab).
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.mouse.move(0, 0);
+  const axe = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+  const serious = axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+  expect(serious.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await page.getByRole("button", { name: "G3", exact: true }).click();
+  await expect(page.getByRole("list", { name: "Goal G3 trace" }).getByText(/LO4: evidence missing/)).toBeVisible();
+
+  // LO4 has no evidence from this period, so it cannot be marked achieved.
+  await page.getByLabel(/^LO4 ·/).selectOption("achieved");
+  await page.getByLabel("Summary (10+ words)").fill("A dashboard in weekly use and a clear presentation; reflection still needs evidence.");
+  await page.getByLabel("Goal for the next period").fill("Keep a weekly reflective log with evidence");
+  await page.getByRole("button", { name: "Record final review" }).click();
+  await toast(page, /LO4 cannot be marked achieved/);
+  await page.getByLabel(/^LO4 ·/).selectOption("none");
+  await page.getByRole("button", { name: "Record final review" }).click();
+  await toast(page, "Final review recorded");
+  await expect(page.getByText("LO4: Not yet evidenced")).toBeVisible();
+
+  await openAs(page, "student", "/placement");
+  await expect(page.getByText("Period 1 is complete: employer feedback and the final review are recorded.")).toBeVisible();
 });

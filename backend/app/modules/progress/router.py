@@ -80,10 +80,11 @@ def read_record(student_id: str, viewer_role: str = "student"):
 
 
 @router.get("/placements")
-def list_placements():
+def list_placements(advisor: str | None = None, viewer_role: str = "student"):
+    """Placements in P07 (only one advisor's with ?advisor=), each with the student's name, agreement status, counts
+    and next step. The supervisor contact is left out unless a staff role asks (viewer_role)."""
     with db.connect() as conn:
-        return [service.load_placement(conn, r["placement_id"])
-                for r in conn.execute("SELECT placement_id FROM p07_placements ORDER BY placement_id")]
+        return service.placements(conn, advisor, viewer_role)
 
 
 @router.post("/placements/import", status_code=201)

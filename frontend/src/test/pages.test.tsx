@@ -229,4 +229,99 @@ describe("Co-op placement (P07)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText(/Aviation Analytics Intern · Emirates Group/)).toBeInTheDocument();
   });
+
+  it("names the next step and whose move it is, and opens the tab where it is done", async () => {
+    as("student");
+    const step = { status: "log_revision", text: "The supervisor asked for more detail on LOG-02. The student revises the entry.", owners: ["student" as const] };
+    vi.spyOn(modules.p07, "record").mockResolvedValue(record({ next_step: step }));
+    renderApp("/placement");
+    expect(await screen.findByText(step.text)).toBeInTheDocument();
+    expect(screen.getByText("Your move")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open Logbook" }));
+    expect(await screen.findByText("New log entry")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Logbook" })).not.toBeInTheDocument();
+  });
+
+  it("tells other roles who the step is waiting for", async () => {
+    as("supervisor");
+    vi.spyOn(modules.p07, "record").mockResolvedValue(record({
+      next_step: { status: "agreement_signoff", text: "Waiting for the supervisor and the academic advisor to agree the learning agreement.", owners: ["supervisor", "advisor"] },
+    }));
+    renderApp("/placement");
+    expect(await screen.findByText("Your move")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open Learning agreement" }));
+    expect(screen.getByText("Simulated · no e-signature")).toBeInTheDocument();
+  });
+
+  it("lists the advisor's own placements with their next step, and opens another student's (P7-02)", async () => {
+    as("advisor");
+    const row = (student_id: string, display_name: string, status: string, text: string): modules.P07PlacementSummary => ({
+      placement_id: `PL-${student_id.slice(-3)}`, student_id, display_name, employer_name: "Emirates Group", role: "Aviation Analytics Intern",
+      period_start: "2027-02-01", period_end: "2027-05-31", academic_advisor: "Dr. Ahmed Youssef", agreement_status: "agreed",
+      counts: { logs_awaiting_supervisor: status === "log_acknowledgement" ? 1 : 0, overdue_actions: 0 }, next_step: { status, text, owners: ["supervisor"] },
+    });
+    const list = vi.spyOn(modules.p07, "placements").mockResolvedValue([
+      row("COOP-B001", "Layla Hassan", "period_ended", "Period 1 has ended: the academic advisor records the final review."),
+      row("COOP-B002", "Omar Saleh", "log_acknowledgement", "Waiting for the supervisor: LOG-07. Acknowledge each entry or ask for more detail."),
+    ]);
+    const rec = vi.spyOn(modules.p07, "record").mockResolvedValue(record());
+    renderApp("/placement");
+    expect(await screen.findByText("Your placements (2)")).toBeInTheDocument();
+    expect(list).toHaveBeenCalledWith("advisor", "Dr. Ahmed Youssef");
+    expect(screen.getByText("Waiting for the supervisor: LOG-07. Acknowledge each entry or ask for more detail.")).toBeInTheDocument();
+    expect(screen.getByText("1 awaiting the supervisor")).toBeInTheDocument();
+    expect(screen.getByText("Shown below")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Open Omar Saleh" }));
+    await waitFor(() => expect(rec).toHaveBeenCalledWith("COOP-B002", "advisor"));
+  });
+
+  it("traces each goal through the period and lists evidence outside it (P07 final review)", async () => {
+    as("advisor");
+    const day = (d: string) => ({ at: d, text: "Entry text with enough words to count as a log.", evidence: [] });
+    vi.spyOn(modules.p07, "placements").mockResolvedValue([]);
+    vi.spyOn(modules.p07, "record").mockResolvedValue(record({
+      agreement: {
+        status: "agreed", signoffs: { student: "2027-02-02", supervisor: "2027-02-03", advisor: "2027-02-04" },
+        goals: [{ goal_id: "G1", text: "Build a weekly on-time-performance dashboard", outcomes: ["LO1", "LO2"] },
+                { goal_id: "G2", text: "Present one analysis to the station operations meeting", outcomes: ["LO2", "LO3"] },
+                { goal_id: "G3", text: "Keep a weekly reflective log on professional practice", outcomes: ["LO4", "LO3"] }],
+      },
+      outcomes: [{ outcome_id: "LO1", name: "Apply analysis" }, { outcome_id: "LO2", name: "Communicate" }, { outcome_id: "LO3", name: "Teamwork" }, { outcome_id: "LO4", name: "Reflect" }],
+      logs: [
+        { log_id: "LOG-01", week: 2, date: "2027-02-11", goal_id: "G1", status: "acknowledged", period: "P1", versions: [{ v: 1, seq: 1, ...day("2027-02-11") }], feedback: [] },
+        { log_id: "LOG-02", week: 3, date: "2027-02-18", goal_id: "G1", status: "acknowledged", period: "P1", versions: [{ v: 1, seq: 1, ...day("2027-02-18") }, { v: 2, seq: 3, ...day("2027-02-21") }], feedback: [] },
+        { log_id: "LOG-06", week: 18, date: "2027-06-02", goal_id: "G1", status: "submitted", period: "P2", versions: [{ v: 1, seq: 1, ...day("2027-06-02") }], feedback: [] },
+        { log_id: "LOG-03", week: 6, date: "2027-03-11", goal_id: "G3", status: "acknowledged", period: "P1", versions: [{ v: 1, seq: 1, ...day("2027-03-11") }], feedback: [] },
+      ],
+      actions: [{ action_id: "ACT-01", text: "Agree a date to present", owner: "supervisor", due: "2027-03-10", status: "closed", closure: "Date agreed", closed_at: "2027-03-19", created_by: "Dr. Ahmed Youssef", overdue: false }],
+      evidence: [
+        { evidence_id: "EV-0101", title: "OTP dashboard v1", date: "2027-02-18", source: "Student", in_period: true, usable: true },
+        { evidence_id: "EV-0102", title: "Supervisor email", date: "2027-03-04", source: "Supervisor", in_period: true, usable: true },
+        { evidence_id: "EV-0104", title: "Peer feedback", date: "2027-05-02", source: "Peer", in_period: true, usable: true },
+        { evidence_id: "EV-0105", title: "Night-shift plan (Period 2 work)", date: "2027-06-02", source: "Student", in_period: false, usable: false },
+      ],
+      judgements: [
+        { outcome_id: "LO1", name: "Apply analysis", level: "achieved", evidence: ["EV-0101", "EV-0102"], by: "Dr. Ahmed Youssef", at: "2027-06-01", evidence_missing: false },
+        { outcome_id: "LO2", name: "Communicate", level: "achieved", evidence: ["EV-0101"], by: "Dr. Ahmed Youssef", at: "2027-06-01", evidence_missing: false },
+        { outcome_id: "LO3", name: "Teamwork", level: "developing", evidence: ["EV-0104"], by: "Dr. Ahmed Youssef", at: "2027-06-01", evidence_missing: false },
+        { outcome_id: "LO4", name: "Reflect", level: "none", evidence: [], by: null, at: null, evidence_missing: true },
+      ],
+    }));
+    renderApp("/placement");
+    await userEvent.click(await screen.findByRole("tab", { name: "Final review" }));
+    const g1 = screen.getByRole("list", { name: "Goal G1 trace" });
+    expect(within(g1).getByText("G1 agreed 4 Feb 2027")).toBeInTheDocument();
+    expect(within(g1).getByText("LOG-01, LOG-02 · LOG-02 revised after feedback · 2 of 2 acknowledged")).toBeInTheDocument();
+    expect(within(g1).getByText("ACT-01 closed")).toBeInTheDocument();
+    expect(within(g1).getByText("LO1: EV-0101, EV-0102 · LO2: EV-0101")).toBeInTheDocument();
+    expect(within(g1).getByText("Next")).toBeInTheDocument(); // the final review is the current step
+    await userEvent.click(screen.getByRole("button", { name: "G3" }));
+    const g3 = screen.getByRole("list", { name: "Goal G3 trace" });
+    expect(within(g3).getByText("LO4: evidence missing · LO3: EV-0104")).toBeInTheDocument();
+    expect(within(g3).getByText("Needs evidence")).toBeInTheDocument();
+    expect(screen.getByText("Evidence outside this period")).toBeInTheDocument();
+    const outside = screen.getByText(/Night-shift plan \(Period 2 work\)/).closest("ul")!;
+    expect(within(outside).getByText("EV-0105")).toBeInTheDocument();
+    expect(within(outside).queryByText("EV-0101")).not.toBeInTheDocument();
+  });
 });
