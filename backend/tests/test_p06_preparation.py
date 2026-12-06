@@ -83,7 +83,8 @@ def test_p06_ac3_board_needs_owner_reason_and_specific_summary(client):
     client.put(f"/api/p06/students/{LAYLA}/board/items/{key}/assignee", json={**S, "assignee": "Priya Nair"})
     assert client.post(f"/api/p06/students/{LAYLA}/board/items/{key}/move", json={**S, "to": "inprogress", "reason": "go"}).status_code == 422
     moved = client.post(f"/api/p06/students/{LAYLA}/board/items/{key}/move", json={**S, "to": "inprogress", "reason": "Priya started the extract"}).json()
-    assert moved["log"][-1] == {"key": key, "from": "todo", "to": "inprogress", "reason": "Priya started the extract", "at": "2026-11-23"}
+    assert moved["log"][-1] == {"key": key, "from": "todo", "to": "inprogress", "reason": "Priya started the extract",
+                                "at": "2026-11-23", "owner": "Priya Nair"}  # Sprint 4: the owner at the time of the move
     assert client.put(f"/api/p06/students/{LAYLA}/board/items/{key}/assignee", json={**S, "assignee": "Someone Else"}).status_code == 422
 
 
@@ -184,3 +185,38 @@ def test_generalised_to_other_students(client):
     assert r.status_code == 201
     assert client.get("/api/p06/students/COOP-B003/plan").json()["gaps"][0]["skill_id"] == "SK-JIRA"
     assert client.get(f"/api/p06/students/{LAYLA}/plan").json()["gaps"] == []
+
+
+def test_p06_board_changes_are_logged(client):
+    """Adding, assigning and moving a board item each write an activity event naming the student."""
+    client.post(f"/api/p06/students/{LAYLA}/board/items", json={**S, "summary": "Check gate-time gaps in March"})
+    client.put(f"/api/p06/students/{LAYLA}/board/items/OPS-104/assignee", json={**S, "assignee": "Priya Nair"})
+    client.post(f"/api/p06/students/{LAYLA}/board/items/OPS-104/move", json={**S, "to": "inprogress", "reason": "Priya started the extract"})
+    events = [(e["action"], e["actor"], e["ref"]) for e in client.get("/api/events?module=P06").json()]
+    for action in ("board_item_added", "board_item_assigned", "board_item_moved"):
+        assert (action, "Layla Hassan", LAYLA) in events, action
+    moved = next(e for e in client.get(f"/api/events?student_id={LAYLA}").json() if e["action"] == "board_item_moved")
+    assert "OPS-104" in moved["text"] and "Priya started the extract" in moved["text"]
+
+
+def test_p06_04_reviewer_lists_decided_submissions_with_history(client):
+    """Reviewers can find a submission after deciding it: every version, board move and review stays listed."""
+    jira_gap_from_p05(client)
+    prepare_board(client)
+    ev = submit(client).json()["evidence_id"]
+    review(client, ev, "revision", [True, True, True, False], "Explain why each status changed.")
+    assert client.get("/api/p06/submissions", params={"status": "submitted"}).json() == []
+    submit(client, GOOD + " Each reason now says what happens next.")
+    review(client, ev, "demonstrated", [True, True, True, True])
+
+    assert client.get("/api/p06/review-queue").json() == []
+    [sub] = client.get("/api/p06/submissions").json()
+    assert (sub["evidence_id"], sub["display_name"], sub["status"], sub["status_label"]) == (
+        ev, "Layla Hassan", "demonstrated", "Demonstrated")
+    assert [r["decision"] for r in sub["reviews"]] == ["revision", "demonstrated"] and len(sub["versions"]) == 2
+    moves = sub["versions"][0]["board"]["log"]
+    assert [(m["key"], m["from"], m["to"], m["owner"]) for m in moves] == [
+        ("OPS-101", "todo", "inprogress", "Layla Hassan"), ("OPS-101", "inprogress", "done", "Layla Hassan")]
+    assert sub["module"]["module_id"] == "MOD-JIRA-101"
+    assert client.get("/api/p06/submissions", params={"status": "demonstrated"}).json()[0]["evidence_id"] == ev
+    assert client.get("/api/p06/submissions", params={"status": "lost"}).status_code == 422

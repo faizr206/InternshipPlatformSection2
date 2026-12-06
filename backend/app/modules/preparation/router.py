@@ -142,6 +142,13 @@ def review_queue():
         return service.review_queue(conn)
 
 
+@router.get("/submissions")
+def list_submissions(status: str = ""):
+    """Every submission with its versions, board moves and reviews (reviewers see decided ones too)."""
+    with db.connect() as conn:
+        return service.submissions(conn, status)
+
+
 @router.get("/submissions/{evidence_id}")
 def read_submission(evidence_id: str):
     with db.connect() as conn:
