@@ -102,6 +102,47 @@ describe("Preparation (P06)", () => {
   });
 });
 
+describe("Records (shared)", () => {
+  const event = { id: "1", at: "2026-11-23T10:00:00Z", module: "P06", actor_name: "Layla Hassan", actor_role: "student", action: "board_item_moved", ref: "COOP-B001", text: "Layla Hassan moved OPS-101 from todo to inprogress" };
+
+  it("lists what is working, simulated, manual or deferred", async () => {
+    as("coordinator");
+    vi.spyOn(modules.records, "handoffs").mockResolvedValue([]);
+    vi.spyOn(modules.records, "events").mockResolvedValue([event]);
+    renderApp("/records");
+    expect(await screen.findByText(/data dictionary v4/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "Feature status" }));
+    for (const status of ["Working", "Simulated", "Manual", "Deferred"])
+      expect(screen.getByRole("heading", { name: new RegExp(`^${status}`) })).toBeInTheDocument();
+    const simulated = screen.getByRole("heading", { name: /^Simulated/ }).closest("section")!;
+    expect(within(simulated).getByText("Learning agreement signatures")).toBeInTheDocument();
+    expect(within(simulated).getByText("Sign-in and roles")).toBeInTheDocument();
+  });
+
+  it("says when nothing matches the filter, and keeps Export off until the records load", async () => {
+    as("coordinator");
+    vi.spyOn(modules.records, "handoffs").mockReturnValue(new Promise(() => {}));
+    vi.spyOn(modules.records, "events").mockResolvedValue([event]);
+    renderApp("/records");
+    expect(await screen.findByRole("button", { name: "Export JSON" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("tab", { name: "Activity log" }));
+    expect(await screen.findByText(event.text)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export JSON" })).toBeEnabled();
+    await userEvent.type(screen.getByLabelText("Filter the activity log"), "zzz");
+    expect(screen.getByText("No events match “zzz”.")).toBeInTheDocument();
+  });
+
+  it("names a failed load and offers Try again", async () => {
+    as("coordinator");
+    vi.spyOn(modules.records, "handoffs").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
+    vi.spyOn(modules.records, "events").mockResolvedValue([]);
+    renderApp("/records");
+    expect(await screen.findByText("Couldn't load the handoff records: offline")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No handoffs yet.")).toBeInTheDocument();
+  });
+});
+
 describe("Opportunities (P02)", () => {
   it("warns the employer that revising a published listing sends it back for review", async () => {
     as("employer");
