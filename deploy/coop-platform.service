@@ -1,0 +1,29 @@
+# Keeps the demo running on the Linux server: scripts/serve.sh --tunnel, restarted if it stops.
+# A systemd *user* service, so it needs no root and no hard-coded user name (%h is your home directory).
+# Install (docs/hosting.md, "Keep it running"):
+#   mkdir -p ~/.config/systemd/user && cp deploy/coop-platform.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now coop-platform
+#   sudo loginctl enable-linger "$USER"        # keep it running when you log out, and start it after a reboot
+# The public link:  journalctl --user -u coop-platform -n 30 | grep "Public link"
+# If the repo is not at ~/InternshipPlatformSection2, change the two paths below.
+
+[Unit]
+Description=IPP Coop Platform demo (one backend process + Cloudflare quick tunnel)
+
+[Service]
+Type=simple
+WorkingDirectory=%h/InternshipPlatformSection2
+# uv is installed in ~/.local/bin. Node is needed only to build, which you do by hand after a git pull.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Outside the repo, so a git pull or a fresh clone never touches the demo data.
+Environment=APP_DB=%h/.local/share/coop-platform/app.db
+# Local midnight, when the assistant's daily cap on model answers resets, is in this time zone.
+Environment=TZ=Asia/Dubai
+# The OpenRouter key is not here: the backend reads it from %h/.config/coop-platform/secrets.env.
+ExecStart=%h/InternshipPlatformSection2/scripts/serve.sh --tunnel --skip-build
+Restart=on-failure
+RestartSec=10
+SuccessExitStatus=130 143
+
+[Install]
+WantedBy=default.target
