@@ -88,6 +88,32 @@ def test_p06_ac3_board_needs_owner_reason_and_specific_summary(client):
     assert client.put(f"/api/p06/students/{LAYLA}/board/items/{key}/assignee", json={**S, "assignee": "Someone Else"}).status_code == 422
 
 
+def test_p06_x_board_is_locked_while_evidence_is_reviewed_or_demonstrated(client):
+    """Legacy P06-X: once evidence is submitted the board is the snapshot being judged, so it can't change until a
+    revision reopens it; after "demonstrated" it stays as the reviewed evidence."""
+    board = f"/api/p06/students/{LAYLA}/board"
+    prepare_board(client)
+    assert client.get(board).json()["locked"] is None
+    ev = submit(client).json()["evidence_id"]
+    locked = client.get(board).json()["locked"]
+    assert locked and ev in locked and "reviewer" in locked
+    before = client.get(board).json()
+    add = client.post(f"{board}/items", json={**S, "summary": "Check missing gate-time values"})
+    assign = client.put(f"{board}/items/OPS-102/assignee", json={**S, "assignee": "Omar Saleh"})
+    move = client.post(f"{board}/items/OPS-101/move", json={**S, "to": "inprogress", "reason": "Reopened for more checks"})
+    assert (add.status_code, assign.status_code, move.status_code) == (409, 409, 409)
+    after = client.get(board).json()
+    assert (after["items"], after["log"]) == (before["items"], before["log"])
+
+    review(client, ev, "revision", [True, False, True, True], "Explain why each status changed.")
+    assert client.get(board).json()["locked"] is None  # a revision reopens the board
+    assert client.post(f"{board}/items", json={**S, "summary": "Check missing gate-time values"}).status_code == 201
+    submit(client, GOOD + " I also added a data check item.")
+    review(client, ev, "demonstrated", [True, True, True, True])
+    assert "demonstrated" in client.get(board).json()["locked"]
+    assert client.post(f"{board}/items", json={**S, "summary": "Another work item"}).status_code == 409
+
+
 def test_explanation_needs_25_words_and_outline_modules_are_closed(client):
     short = submit(client, "Moved one item.")
     assert short.status_code == 422 and "3 words" in short.json()["detail"]

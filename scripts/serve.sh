@@ -13,6 +13,8 @@
 # Settings (environment variables):
 #   PORT     local port (default 8000)
 #   APP_DB   the SQLite database (default ~/.local/share/coop-platform/app.db: outside the repo, kept across restarts)
+#   DEMO_CONTROLS  who may reset the demo or move its clock: "local" (default with --tunnel/--lan: only this
+#            machine, at http://127.0.0.1:$PORT), "off" (nobody), "on" (anyone with the link; not recommended)
 #
 # The school's OpenRouter key never goes through this script or the repo: the backend reads it from
 # ~/.config/coop-platform/secrets.env (or $COOP_SECRETS_FILE). Ctrl+C stops everything.
@@ -31,7 +33,7 @@ for arg in "$@"; do
     --check) CHECK=1 ;;
     --reset) RESET=fresh ;;
     --reset=*) RESET="${arg#--reset=}" ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -106,6 +108,9 @@ trap 'exit 143' TERM
 
 HOST=127.0.0.1
 [ "$LAN" -eq 1 ] && HOST=0.0.0.0
+# Shared links: visitors can use the app but not reset the shared demo data or move the demo clock.
+if [ "$TUNNEL" -eq 1 ] || [ "$LAN" -eq 1 ]; then export DEMO_CONTROLS="${DEMO_CONTROLS:-local}"; fi
+[ -n "${DEMO_CONTROLS:-}" ] && echo "==> Demo controls (reset, clock): $DEMO_CONTROLS"
 mkdir -p "$(dirname "$APP_DB")"
 echo "==> Starting the platform on $HOST:$PORT (one worker; database $APP_DB)"
 # One worker: the assistant's model-call limits are counted in memory.

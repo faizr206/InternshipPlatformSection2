@@ -183,7 +183,7 @@ def _end() -> None:
                                            "feedback on how I share work."))
     p07.acknowledge_log(log5["log_id"], p07.Actor(**SUPERVISOR))
     p07.close_action("ACT-02", p07.CloseIn(**STUDENT, closure="EV-0104 peer feedback added"))
-    set_today("2027-05-28")
+    set_today("2027-05-31")  # end-of-period reviews open on the last day of Period 1
     p07.employer_feedback(pid, p07.FeedbackIn(
         **SUPERVISOR, would_host="yes",
         text="Layla delivered a dashboard the ground-ops team now uses every week and presented clearly to duty "

@@ -256,10 +256,39 @@ def test_reviewed_p06_evidence_counts_for_achieved(client):
     assert p06 and p06[0]["evidence_id"] == "EV-0001" and p06[0]["in_period"] is False
     assert record["readiness"]["demonstrated"][0]["skill_id"] == "SK-JIRA"
     client.put(f"/api/p07/placements/{pid}/judgements/LO3", json={**ADV, "level": "achieved", "evidence_ids": ["EV-0001"]})
+    today(client, "2027-05-31")  # the final review opens on the last day of Period 1
     ok = client.post(f"/api/p07/placements/{pid}/final-review", json={
         **ADV, "summary": "Teamwork shown through the reviewed Jira board work and weekly stand-ups with the team.",
         "next_goal": "Lead one sprint board", "outcomes": {"LO1": "none", "LO2": "none", "LO3": "achieved", "LO4": "none"}})
     assert ok.status_code == 201
+
+
+def test_p07_exc_final_review_and_employer_feedback_are_locked_before_the_period_ends(client):
+    """Legacy P07-EXC: the end-of-period reviews open on the last day of Period 1 (by the demo date), once each."""
+    pid = agreed(client)
+    final = {**ADV, "summary": "Steady first period: logs kept weekly and the supervisor's questions were answered well.",
+             "next_goal": "Own one analysis end to end", "outcomes": {"LO1": "none", "LO2": "none", "LO3": "none", "LO4": "none"}}
+    feedback = {**SUP, "would_host": "yes", "text": "Layla delivered a dashboard the team now uses every week and presented well."}
+    today(client, "2027-03-18")
+    early = client.post(f"/api/p07/placements/{pid}/final-review", json=final)
+    assert early.status_code == 409 and "opens at the end of Period 1, on 2027-05-31" in early.json()["detail"]
+    assert client.post(f"/api/p07/placements/{pid}/employer-feedback", json=feedback).status_code == 409
+    assert client.get(f"/api/p07/students/{LAYLA}").json()["final"]["advisor"] is None
+
+    today(client, "2027-05-31")
+    assert client.post(f"/api/p07/placements/{pid}/employer-feedback", json=feedback).status_code == 201
+    again = client.post(f"/api/p07/placements/{pid}/employer-feedback", json={**feedback, "text": feedback["text"] + " Again."})
+    assert again.status_code == 409  # never silently overwritten
+    assert client.post(f"/api/p07/placements/{pid}/final-review", json=final).status_code == 201
+
+
+def test_p07_final_review_needs_an_assigned_advisor(client):
+    pid = with_placement(client)
+    today(client, "2027-06-02")
+    r = client.post(f"/api/p07/placements/{pid}/final-review", json={
+        **ADV, "summary": "Steady first period: logs kept weekly and the supervisor's questions were answered well.",
+        "next_goal": "Own one analysis end to end", "outcomes": {"LO1": "none", "LO2": "none", "LO3": "none", "LO4": "none"}})
+    assert r.status_code == 409 and "advisor" in r.json()["detail"]
 
 
 def test_roles_are_enforced(client):

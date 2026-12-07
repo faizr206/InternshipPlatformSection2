@@ -243,6 +243,30 @@ def board(conn, student_id: str) -> dict:
     return {"items": [dict(i) for i in start], "log": [], "next": 104, "people": catalogue()["board_people"]}
 
 
+def board_lock(conn, student_id: str) -> str | None:
+    """Why the board can't change, or None. Once evidence is with the reviewer or demonstrated, the board is the
+    snapshot being judged, so it is locked (legacy P06-X "board locked"); a revision or not-yet decision reopens it."""
+    board_modules = [m["module_id"] for m in catalogue()["modules"] if m["status"] == "full"]
+    row = conn.execute(
+        f"SELECT evidence_id, status FROM prep_submissions WHERE student_id = ? AND status IN ('submitted', 'demonstrated') "
+        f"AND module_id IN ({','.join('?' * len(board_modules))})", (student_id, *board_modules)).fetchone()
+    if not row:
+        return None
+    if row["status"] == "submitted":
+        return f"{row['evidence_id']} is with the reviewer, so the board is locked until the decision."
+    return f"{row['evidence_id']} is demonstrated, so the board is kept as the reviewed evidence."
+
+
+def board_view(conn, student_id: str) -> dict:
+    return {**board(conn, student_id), "locked": board_lock(conn, student_id)}
+
+
+def require_board_open(conn, student_id: str) -> None:
+    reason = board_lock(conn, student_id)
+    if reason:
+        raise HTTPException(409, reason)
+
+
 def save_board(conn, student_id: str, data: dict) -> dict:
     conn.execute("INSERT OR REPLACE INTO prep_boards (student_id, data) VALUES (?,?)", (student_id, json.dumps(data)))
     return data
@@ -260,6 +284,7 @@ def add_item(conn, student_id: str, summary: str) -> dict:
     if len(summary) < 8:
         raise HTTPException(422, "Write a specific summary of at least 8 characters.")
     student = require_student(conn, student_id)
+    require_board_open(conn, student_id)
     data = board(conn, student_id)
     key = f"OPS-{data['next']}"
     data["next"] += 1
@@ -271,6 +296,7 @@ def add_item(conn, student_id: str, summary: str) -> dict:
 
 def assign_item(conn, student_id: str, key: str, assignee: str) -> dict:
     data = board(conn, student_id)
+    require_board_open(conn, student_id)
     people = data.get("people") or catalogue()["board_people"]
     student = require_student(conn, student_id)
     allowed = set(people) | {student["display_name"]}
@@ -287,6 +313,7 @@ def move_item(conn, student_id: str, key: str, to: str, reason: str) -> dict:
     if to not in BOARD_STATUSES:
         raise HTTPException(422, f"Status must be one of {', '.join(BOARD_STATUSES)}.")
     data = board(conn, student_id)
+    require_board_open(conn, student_id)
     item = board_item(data, key)
     if not item["assignee"]:
         raise HTTPException(409, f"Give {key} an owner before moving it.")

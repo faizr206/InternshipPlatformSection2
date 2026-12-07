@@ -125,8 +125,13 @@ account and `ngrok config add-authtoken <token>`.
 
 ## Limits and risks
 
-- **No login.** Anyone with the link can switch roles and reset the demo data. Share the link only in the course
+- **No login.** Anyone with the link can switch roles and act in the demo. Share the link only in the course
   Teams chat. Stop the tunnel when a session ends.
+- **Demo reset and clock are presenter-only on a shared link.** With `--tunnel` or `--lan`, `serve.sh` sets
+  `DEMO_CONTROLS=local`: `POST /api/demo/reset` and `PUT /api/demo/today` answer 403 to visitors, the demo menu shows
+  the date and scenario read-only, and `/docs` is not published. Reset or move the clock from the serving machine at
+  `http://127.0.0.1:8000`, or restart with `--reset=<scenario>`. `DEMO_CONTROLS=off` blocks everyone; `on` allows
+  everyone (not recommended on a public link).
 - **Quick tunnels are a free testing service** with no uptime guarantee. The link changes on every restart.
 - **Model costs** are capped twice: by the app (per visitor per minute and per day) and by the credit limit on
   the key. `curl -s http://127.0.0.1:8000/api/assistant/status` shows today's model answers against the cap.

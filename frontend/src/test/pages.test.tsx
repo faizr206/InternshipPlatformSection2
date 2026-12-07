@@ -259,6 +259,22 @@ describe("Preparation (P06)", () => {
     expect(screen.getByText("Outline task")).toBeInTheDocument();
   });
 
+  it("locks the practice board while the evidence is with the reviewer (P06-X)", async () => {
+    as("student");
+    vi.spyOn(modules.p06, "plan").mockResolvedValue(plan());
+    vi.spyOn(modules.p06, "modules").mockResolvedValue([jira, ...outlines]);
+    vi.spyOn(modules.p06, "board").mockResolvedValue({
+      items: [{ key: "OPS-101", summary: "Clean the gate data", assignee: "Layla Hassan", status: "done" }], log: [],
+      people: ["Layla Hassan", "Omar Saleh"], locked: "EV-0001 is with the reviewer, so the board is locked until the decision.",
+    });
+    renderApp("/preparation");
+    await userEvent.click(await screen.findByRole("tab", { name: "2 · Practise on the board" }));
+    expect(await screen.findByText(/Board locked: EV-0001 is with the reviewer/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Owner of OPS-101")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Add/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /In progress/ })).not.toBeInTheDocument();
+  });
+
   it("opens the evidence tab for a revision with the last version filled in and the reviewer's comment shown", async () => {
     as("student");
     const asked: modules.Submission = { ...decided, status: "revision", status_label: "Revision requested", versions: [decided.versions[0]], reviews: [decided.reviews[0]] };
@@ -457,6 +473,25 @@ describe("Co-op placement (P07)", () => {
     expect(screen.getByText("LO3: Not yet evidenced")).toBeInTheDocument();
   });
 
+  it("keeps the final review and employer feedback closed until the period ends (P07-EXC)", async () => {
+    as("advisor");
+    vi.spyOn(modules.p07, "record").mockResolvedValue(record({ today: "2027-03-18" }));
+    const finalReview = vi.spyOn(modules.p07, "finalReview");
+    renderApp("/placement");
+    await userEvent.click(await screen.findByRole("tab", { name: "Final review" }));
+    expect(screen.getByText(/The final review opens at the end of Period 1, on 31 May 2027/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Record final review" })).not.toBeInTheDocument();
+    expect(finalReview).not.toHaveBeenCalled();
+  });
+
+  it("opens the final review on the last day of the period", async () => {
+    as("advisor");
+    vi.spyOn(modules.p07, "record").mockResolvedValue(record({ today: "2027-05-31" }));
+    renderApp("/placement");
+    await userEvent.click(await screen.findByRole("tab", { name: "Final review" }));
+    expect(screen.getByRole("button", { name: "Record final review" })).toBeInTheDocument();
+  });
+
   it("says when the record fails to load and offers Try again", async () => {
     as("student");
     vi.spyOn(modules.p07, "record").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(record());
@@ -572,5 +607,20 @@ describe("Co-op placement (P07)", () => {
     expect(jira).toHaveTextContent(/^Jira\s*· Reviewed$/);
     expect(jira.closest("li")).toHaveTextContent(/EV-0001 · 27 Nov 2026$/);
     expect(screen.queryByText(/SK-(JIRA|SQL)/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Demo menu (shared)", () => {
+  it("shows the date and scenario read-only on a shared link, where only the presenter can reset", async () => {
+    as("student");
+    vi.spyOn(endpoints.api, "demoSettings").mockResolvedValue({ today: "2027-03-18", scenario: "midpoint", controls: false });
+    const reset = vi.spyOn(endpoints.api, "resetScenario");
+    renderApp("/");
+    await userEvent.click(await screen.findByRole("button", { name: /midpoint \(demo date and scenario\)/ }));
+    expect(await screen.findByText(/Demo controls are off on this link/)).toBeInTheDocument();
+    const resetItem = screen.getByRole("menuitem", { name: "Reset this scenario" });
+    expect(resetItem).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByRole("menuitemradio", { name: /Fresh/ })).toHaveAttribute("aria-disabled", "true");
+    expect(reset).not.toHaveBeenCalled();
   });
 });

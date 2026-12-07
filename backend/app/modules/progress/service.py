@@ -435,8 +435,19 @@ def _save_final(conn, placement_id: str, data: dict) -> dict:
     return data
 
 
+def require_period_ended(conn, placement: dict, what: str) -> None:
+    """End-of-period reviews open on the last day of the period, by the demo date (legacy P07-EXC:
+    "Final review is locked before the period ends")."""
+    if today(conn) < placement["period_end"]:
+        raise HTTPException(409, f"The {what} opens at the end of Period 1, on {placement['period_end']} "
+                                 f"(demo date {today(conn)}).")
+
+
 def employer_feedback(conn, placement_id: str, text: str, would_host: str, by: str) -> dict:
-    load_placement(conn, placement_id)
+    placement = load_placement(conn, placement_id)
+    require_period_ended(conn, placement, "employer feedback")
+    if final_reviews(conn, placement_id)["employer"]:
+        raise HTTPException(409, "Employer feedback for Period 1 is already recorded.")
     if words(text) < 10:
         raise HTTPException(422, "Write at least ten words of feedback.")
     if would_host not in ("yes", "maybe", "no"):
@@ -453,6 +464,9 @@ def final_review(conn, placement_id: str, outcomes: dict[str, str], summary: str
     data = final_reviews(conn, placement_id)
     if data["advisor"]:
         raise HTTPException(409, "The final review for Period 1 is already recorded.")
+    require_period_ended(conn, placement, "final review")
+    if not placement.get("academic_advisor"):
+        raise HTTPException(409, "No academic advisor is assigned yet: the coordinator assigns one first.")
     errors = {}
     if words(summary) < 10:
         errors["summary"] = "Write at least ten words."

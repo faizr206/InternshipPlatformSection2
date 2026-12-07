@@ -138,8 +138,10 @@ function JiraBoard({ task }: { task: string }) {
   const [summary, setSummary] = useState("");
   if (!board.data) return <Loading />;
   const people = board.data.people ?? ["Layla Hassan", "Omar Saleh", "Priya Nair"];
+  const locked = board.data.locked ?? null;
   return (
     <Section icon={<KanbanSquare className="h-4 w-4" />} title="Practice board (simulated Jira)" subtitle={task}>
+      {locked && <div className="mb-3"><Notice tone="blue">Board locked: {locked}</Notice></div>}
       <div className="grid gap-3 md:grid-cols-3">
         {COLUMNS.map((col, ci) => (
           <div key={col.key} className="rounded-card bg-bg p-2.5">
@@ -149,15 +151,15 @@ function JiraBoard({ task }: { task: string }) {
                 <div key={it.key} className="rounded-ctl border border-line bg-surface p-2.5 text-[13px] shadow-sm">
                   <div className="font-mono text-[11px] text-muted">{it.key}</div>
                   <div className="font-medium">{it.summary}</div>
-                  <NativeSelect aria-label={`Owner of ${it.key}`} className="mt-2 h-8 text-[12.5px]" value={it.assignee}
+                  <NativeSelect aria-label={`Owner of ${it.key}`} className="mt-2 h-8 text-[12.5px]" value={it.assignee} disabled={!!locked}
                     onChange={(e) => { const who = e.target.value; action.run(() => p06.assign(studentId, it.key, who), `${it.key} owner: ${who || "unassigned"}`); }}>
                     <option value="">Unassigned</option>{people.map((p) => <option key={p}>{p}</option>)}
                   </NativeSelect>
-                  <div className="mt-2 flex gap-1.5">
+                  {!locked && <div className="mt-2 flex gap-1.5">
                     {ci > 0 && <Button size="sm" variant="ghost" onClick={() => setMoving({ key: it.key, to: COLUMNS[ci - 1].key })}>← {COLUMNS[ci - 1].label}</Button>}
                     {ci < 2 && <Button size="sm" variant="secondary" onClick={() => setMoving({ key: it.key, to: COLUMNS[ci + 1].key })}>{COLUMNS[ci + 1].label} →</Button>}
-                  </div>
-                  {moving?.key === it.key && (
+                  </div>}
+                  {!locked && moving?.key === it.key && (
                     <div className="mt-2"><InlineForm label="Why does it move? (3+ words)" button="Move" pending={action.pending}
                       onSubmit={(t) => action.run(() => p06.move(studentId, it.key, moving.to, t), `${it.key} moved`, () => setMoving(null))} /></div>
                   )}
@@ -167,10 +169,10 @@ function JiraBoard({ task }: { task: string }) {
           </div>
         ))}
       </div>
-      <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); action.run(() => p06.addItem(studentId, summary), "Item created. Give it an owner.", () => setSummary("")); }}>
+      {!locked && <form className="mt-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); action.run(() => p06.addItem(studentId, summary), "Item created. Give it an owner.", () => setSummary("")); }}>
         <Input aria-label="New work item summary" value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="New work item, e.g. Check missing gate-time values" />
         <Button type="submit" size="md" disabled={action.pending}><Plus className="h-4 w-4" />Add</Button>
-      </form>
+      </form>}
       {board.data.log.length > 0 && (
         <details className="mt-3 text-[13px]"><summary className="cursor-pointer text-muted">Move log ({board.data.log.length})</summary>
           <div className="mt-2"><MoveList log={board.data.log} /></div>

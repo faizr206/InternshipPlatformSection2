@@ -44,6 +44,49 @@ def test_answers_quote_approved_entries_with_source(client, question, faq_id):
     assert r["source"]
 
 
+def test_every_approved_wording_returns_its_own_entry(client):
+    """The suggestion chips and each entry's "Ask this" button send an approved question or phrasing word for word:
+    it must come back to that entry (it once returned the placement answer for "How is an opportunity approved?")."""
+    wrong = []
+    for e in client.get("/api/assistant/faq").json():
+        for q in [e["question"], *e.get("alternatives", [])]:
+            r = ask(client, q)
+            if (r["kind"], r.get("faq_id")) != ("answer", e["faq_id"]):
+                wrong.append((q, e["faq_id"], r["kind"], r.get("faq_id")))
+    assert wrong == []
+
+
+@pytest.mark.parametrize("question,faq_id", [
+    ("How does an opportunity get approved?", "FAQ-17"),          # a listing, not a placement
+    ("How is my placement approved?", "FAQ-02"),
+    ("How do I resubmit my evidence?", "FAQ-06"),
+])
+def test_opportunity_means_a_listing_and_placement_means_a_placement(client, question, faq_id):
+    r = ask(client, question)
+    assert (r["kind"], r["faq_id"]) == ("answer", faq_id)
+
+
+@pytest.mark.parametrize("question", [
+    "When will the employer call me for an interview?",
+    "How do I update my number of hours?",
+    "Is my address shown to employers?",
+    "Can employers see my phone number?",
+])
+def test_questions_that_only_mention_personal_details_are_not_refused(client, question):
+    assert ask(client, question)["guard"] != "pii"
+
+
+@pytest.mark.parametrize("question", [
+    "My name is Layla Hassan, what is next?",
+    "My phone number is 050 123 4567",
+    "You can call me tomorrow about the offer",
+    "My address is 12 Palm Street, Dubai",
+    "Here is my email: layla@example.com",
+])
+def test_questions_that_share_personal_details_are_refused(client, question):
+    assert ask(client, question)["guard"] == "pii"
+
+
 def test_both_teams_faqs_are_merged(client):
     teams = {e["team"] for e in client.get("/api/assistant/faq").json()}
     assert teams == {"P06/P07", "P01–P03"}

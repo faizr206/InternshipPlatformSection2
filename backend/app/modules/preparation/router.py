@@ -104,7 +104,7 @@ def complete_resource(student_id: str, module_id: str, body: Actor):
 @router.get("/students/{student_id}/board")
 def read_board(student_id: str):
     with db.connect() as conn:
-        return service.board(conn, student_id)
+        return service.board_view(conn, student_id)
 
 
 @router.post("/students/{student_id}/board/items", status_code=201)

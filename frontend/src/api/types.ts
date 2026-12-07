@@ -20,6 +20,8 @@ export interface StudentSummary {
 export interface DemoSettings {
   today: string; // ISO date
   scenario: Scenario;
+  /** false on a shared link (DEMO_CONTROLS=local/off): visitors can't reset the demo or move its clock. */
+  controls?: boolean;
 }
 
 export type StageStatus = "done" | "current" | "upcoming" | "blocked";

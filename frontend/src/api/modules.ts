@@ -139,7 +139,9 @@ export interface ChainStep { key: string; label: string; detail: string; reached
 export interface PrepGap { gap_id: string; student_id: string; skill_id: string; skill_name: string; module_id: string; module_title: string; module_status: string; source: string; reason: string; opportunity_id: string | null; status: "open" | "closed"; created_at: string; skill_status: string; skill_status_label: string; chain: ChainStep[]; display_name?: string }
 export interface Submission { evidence_id: string; student_id: string; skill_id: string; module_id: string; status: string; status_label: string; versions: { v: number; at: string; explanation: string; board: Board }[]; reviews: { at: string; by: string; decision: string; comment: string; checklist: boolean[] }[]; display_name?: string; module?: Module }
 /** log: every status move with its reason; owner is who owned the item at the time (older moves lack it). */
-export interface Board { items: { key: string; summary: string; assignee: string; status: "todo" | "inprogress" | "done" }[]; log: { key: string; from: string; to: string; reason: string; at: string; owner?: string }[]; people?: string[] }
+export interface Board { items: { key: string; summary: string; assignee: string; status: "todo" | "inprogress" | "done" }[]; log: { key: string; from: string; to: string; reason: string; at: string; owner?: string }[]; people?: string[];
+  /** Why the board can't change (evidence with the reviewer or demonstrated), or null. */
+  locked?: string | null }
 export interface Plan { student_id: string; display_name: string; today: string; gaps: PrepGap[]; next_step: { kind: string; text: string; module_id?: string }; resources: Record<string, string>; submissions: Submission[] }
 export const p06 = {
   modules: () => request<Module[]>("/api/p06/modules"),

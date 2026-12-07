@@ -14,7 +14,7 @@ from app import db
 from app.core.common import get_student
 from app.modules.applications.router import router as applications_router
 from app.modules.assistant.router import router as assistant_router
-from app.modules.demo.router import router as demo_router
+from app.modules.demo.router import controls_mode, router as demo_router
 from app.modules.home.router import router as home_router
 from app.modules.matching.router import router as matching_router
 from app.modules.preparation.router import router as preparation_router
@@ -32,7 +32,12 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Coop Platform (P01-P07)", lifespan=lifespan)
+# On a shared link (DEMO_CONTROLS=local/off, set by scripts/serve.sh --tunnel/--lan) the interactive API console
+# is not published, so visitors get the app, not a ready-made tool for calling every endpoint.
+_API_CONSOLE = controls_mode() == "on"
+app = FastAPI(title="Coop Platform (P01-P07)", lifespan=lifespan,
+              docs_url="/docs" if _API_CONSOLE else None, redoc_url="/redoc" if _API_CONSOLE else None,
+              openapi_url="/openapi.json" if _API_CONSOLE else None)
 
 app.include_router(profiles_router)
 app.include_router(submissions_router)

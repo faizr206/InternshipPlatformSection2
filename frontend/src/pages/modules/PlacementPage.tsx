@@ -367,7 +367,11 @@ function Final({ r, role }: { r: P07Record; role: Role }) {
   const action = useAction();
   const [fb, setFb] = useState({ text: "", host: "yes" });
   const [fin, setFin] = useState({ summary: "", next: "", outcomes: Object.fromEntries((r.judgements ?? []).map((j) => [j.outcome_id, j.level])) as Record<string, string> });
-  const ended = r.today > p.period_end;
+  // End-of-period reviews open on the last day of the period, by the demo date (the backend enforces it too).
+  const open = r.today >= p.period_end;
+  const opensNotice = (what: string) => (
+    <Notice tone="warn">The {what} opens at the end of {r.period?.label ?? "Period 1"}, on {fmtDate(p.period_end)}. Move the demo date to then to record it.</Notice>
+  );
   const outside = (r.evidence ?? []).filter((e) => !canUse(e));
   const period = r.period ?? { label: "Period 1", start: p.period_start, end: p.period_end };
   return (
@@ -376,7 +380,7 @@ function Final({ r, role }: { r: P07Record; role: Role }) {
         <Section icon={<Trophy className="h-4 w-4" />} title="Employer feedback" subtitle="Kept separate from the academic judgement">
           {r.final?.employer ? (
             <div className="text-[13px]"><p>{r.final.employer.text}</p><p className="mt-1 text-muted">{r.final.employer.by} · {fmtDate(r.final.employer.at)} · would host again: {r.final.employer.would_host}</p></div>
-          ) : role === "supervisor" ? (
+          ) : role === "supervisor" && !open ? opensNotice("employer feedback") : role === "supervisor" ? (
             <div className="space-y-2">
               <Field label="Feedback (10+ words)"><TextArea value={fb.text} onChange={(e) => setFb({ ...fb, text: e.target.value })} /></Field>
               <Field label="Would you host another student?"><NativeSelect value={fb.host} onChange={(e) => setFb({ ...fb, host: e.target.value })}><option>yes</option><option>maybe</option><option>no</option></NativeSelect></Field>
@@ -392,9 +396,8 @@ function Final({ r, role }: { r: P07Record; role: Role }) {
               <p>{r.final.advisor.summary}</p><p><strong>Next period goal:</strong> {r.final.advisor.next_goal}</p>
               <p className="text-muted">{r.final.advisor.by} · {fmtDate(r.final.advisor.at)}</p>
             </div>
-          ) : role === "advisor" ? (
+          ) : role === "advisor" && !open ? opensNotice("final review") : role === "advisor" ? (
             <div className="space-y-3">
-              {!ended && <Notice tone="warn">Period 1 ends {fmtDate(p.period_end)}. Set the demo date later to record the final review at the end of the period.</Notice>}
               <div className="grid gap-2 sm:grid-cols-2">{r.outcomes.map((o) => (
                 <Field key={o.outcome_id} label={`${o.outcome_id} · ${o.name}`}>
                   <NativeSelect value={fin.outcomes[o.outcome_id] ?? "none"} onChange={(e) => setFin({ ...fin, outcomes: { ...fin.outcomes, [o.outcome_id]: e.target.value } })}>
