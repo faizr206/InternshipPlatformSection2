@@ -119,6 +119,20 @@ describe("Assistant (P06)", () => {
     expect(await screen.findByText("Nothing waiting.")).toBeInTheDocument();
   });
 
+  it("lists a handed-over question by its words with the ID small, as the FAQ rows do", async () => {
+    as("coordinator");
+    vi.spyOn(modules.assistant, "questions").mockResolvedValue([{
+      question_id: "Q-001", question: "Are co-op students paid?", asked_by_role: "student", student_id: "COOP-B001", reason: "policy",
+      count: 2, last_asked_at: "2026-12-06T10:00:00Z", status: "open", reply: null, replied_by: null,
+    }]);
+    vi.spyOn(modules.assistant, "entries").mockResolvedValue([]);
+    vi.spyOn(modules.assistant, "faq").mockResolvedValue([]);
+    renderApp("/assistant");
+    expect((await screen.findByText("“Are co-op students paid?”")).tagName).toBe("STRONG");
+    expect(screen.getByText("Q-001")).toHaveClass("font-mono", "text-muted");
+    expect(screen.getByText("asked 2×")).toBeInTheDocument();
+  });
+
   it("says when the approved answers fail to load and offers Try again", async () => {
     as("student");
     vi.spyOn(modules.assistant, "faq").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);

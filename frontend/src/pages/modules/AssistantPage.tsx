@@ -94,7 +94,7 @@ function CoordinatorQueue() {
         <div className="space-y-3">
           {open.map((q) => (
             <div key={q.question_id} className="rounded-ctl border border-line p-3 text-[13px]">
-              <div className="flex flex-wrap items-center gap-2"><strong>{q.question_id}</strong> “{q.question}” {q.count > 1 && <Badge tone="warn">asked {q.count}×</Badge>}</div>
+              <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-[11.5px] text-muted">{q.question_id}</span> <strong>“{q.question}”</strong> {q.count > 1 && <Badge tone="warn">asked {q.count}×</Badge>}</div>
               <p className="mt-1 text-[12px] text-muted">{q.asked_by_role}{q.student_id ? ` · ${q.student_id}` : ""} · {fmtDate(q.last_asked_at)} · {q.reason}</p>
               <div className="mt-2 grid gap-2">
                 <InlineForm label="Reply to the student" button="Send reply" pending={action.pending} onSubmit={(t) => action.run(() => assistant.reply(q.question_id, t), "Reply sent")} />
