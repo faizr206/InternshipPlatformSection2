@@ -145,6 +145,26 @@ def test_not_yet_needs_comment_and_allows_retry(client):
     assert submit(client).status_code == 201
 
 
+def test_p06_status_words_and_chain_dates_read_like_the_pages(client):
+    """Nothing submitted reads "No evidence yet", apart from the reviewer's "Not yet demonstrated", and the chain
+    gives dates as the pages show them ("23 Nov 2026"), not as stored ISO dates."""
+    jira_gap_from_p05(client)  # the fresh scenario's demo date is 2026-11-23
+    [g] = client.get(f"/api/p06/students/{LAYLA}/plan").json()["gaps"]
+    assert (g["skill_status"], g["skill_status_label"]) == ("none", "No evidence yet")
+    assert g["chain"][0]["detail"] == "From P05 matching, 23 Nov 2026"
+    client.post(f"/api/p06/students/{LAYLA}/resources/MOD-JIRA-101/complete", json=S)
+    ev = submit(client).json()["evidence_id"]
+    review(client, ev, "not_yet", [False, True, False, False], "The board has no reasons yet.")
+    [g] = client.get(f"/api/p06/students/{LAYLA}/plan").json()["gaps"]
+    assert (g["skill_status"], g["skill_status_label"]) == ("not_yet", "Not yet demonstrated")
+    detail = {s["key"]: s["detail"] for s in g["chain"]}
+    assert (detail["learn"], detail["submit"]) == ("Resource complete, 23 Nov 2026", f"{ev} v1, 23 Nov 2026")
+    submit(client)
+    review(client, ev, "demonstrated", [True, True, True, True])
+    [g] = client.get(f"/api/p06/students/{LAYLA}/plan").json()["gaps"]
+    assert g["chain"][3]["detail"].endswith(", 23 Nov 2026")  # "<reviewer>, 23 Nov 2026"
+
+
 def test_manual_gap_and_duplicates(client):
     """P06-EXC: one open gap per skill; skills without a module are refused."""
     r = client.post(f"/api/p06/students/{LAYLA}/gaps", json={**COORD, "skill_id": "SK-VIZ", "reason": "Desirable for OP-028"})

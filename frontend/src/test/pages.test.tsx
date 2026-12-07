@@ -126,8 +126,11 @@ describe("Preparation (P06)", () => {
     expect(await screen.findByRole("tab", { name: "Waiting for review (0)" })).toBeInTheDocument();
     expect(screen.getByText("No evidence waiting for review")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("tab", { name: "All submissions" }));
-    expect(await screen.findByText("EV-0001 · Layla Hassan")).toBeInTheDocument();
-    expect(screen.getByText("Demonstrated")).toBeInTheDocument();
+    // Laid out like the other teams' cards: the module as the title, the evidence ID small, the student below.
+    const card = (await screen.findByRole("heading", { name: "Tracking team work in Jira" })).closest("div.rounded-card") as HTMLElement;
+    expect(within(card).getByText("EV-0001")).toHaveClass("font-mono", "text-muted");
+    expect(within(card).getByText("Layla Hassan")).toBeInTheDocument();
+    expect(within(card).getByText("Demonstrated")).toBeInTheDocument();
     const titles = screen.getAllByText(/^(Version \d submitted|Maya Chen: .*)$/).map((el) => el.textContent);
     expect(titles).toEqual(["Version 1 submitted", "Maya Chen: revision", "Version 2 submitted", "Maya Chen: demonstrated"]);
     expect(screen.getByText(/To do → In progress/)).toHaveTextContent("OPS-101 To do → In progress · owner Layla Hassan");
@@ -136,7 +139,7 @@ describe("Preparation (P06)", () => {
 
   const gap = (extra: Partial<modules.PrepGap> = {}): modules.PrepGap => ({
     gap_id: "GAP-0001", student_id: "COOP-B001", skill_id: "SK-JIRA", skill_name: "Jira", module_id: "MOD-JIRA-101", module_title: jira.title, module_status: "full",
-    source: "P05", reason: "Required for OP-028", opportunity_id: "OP-028", status: "open", created_at: day, skill_status: "none", skill_status_label: "Not yet demonstrated",
+    source: "P05", reason: "Required for OP-028", opportunity_id: "OP-028", status: "open", created_at: day, skill_status: "none", skill_status_label: "No evidence yet",
     chain: [], ...extra,
   });
   const plan = (extra: Partial<modules.Plan> = {}): modules.Plan => ({
@@ -149,8 +152,9 @@ describe("Preparation (P06)", () => {
     vi.spyOn(modules.p06, "plan").mockResolvedValue(plan());
     vi.spyOn(modules.p06, "modules").mockResolvedValue([jira, ...outlines]);
     renderApp("/preparation");
-    expect(await screen.findByText("Not yet demonstrated")).toBeInTheDocument();
+    expect(await screen.findByText("No evidence yet")).toBeInTheDocument();
     expect(screen.queryByText("None")).not.toBeInTheDocument();
+    expect(screen.getByText("Your move")).toBeInTheDocument(); // the shared next-step banner
     expect(screen.getByText("Preparation modules (3)")).toBeInTheDocument();
     expect(screen.getAllByText("Outline · in development")).toHaveLength(2);
     await userEvent.click(screen.getByRole("button", { name: "Show Querying data with SQL" }));
@@ -193,6 +197,17 @@ describe("Preparation (P06)", () => {
     const badge = await screen.findByText("Not yet demonstrated");
     const shared = render(<StatusBadge status="not_yet" />).container.firstElementChild!;
     expect(badge.className).toBe(shared.className);
+  });
+
+  it("says who the next step waits for in the banner P07 also uses", async () => {
+    as("student");
+    vi.spyOn(modules.p06, "plan").mockResolvedValue(plan({ next_step: { kind: "wait", module_id: "MOD-JIRA-101", text: "EV-0001 is with the reviewer." } }));
+    vi.spyOn(modules.p06, "modules").mockResolvedValue([jira, ...outlines]);
+    renderApp("/preparation");
+    expect(await screen.findByText("EV-0001 is with the reviewer.")).toBeInTheDocument();
+    expect(screen.getByText("Next step")).toBeInTheDocument();
+    expect(screen.getByText("Waiting for: Learning reviewer")).toBeInTheDocument();
+    expect(screen.queryByText("Your move")).not.toBeInTheDocument();
   });
 });
 

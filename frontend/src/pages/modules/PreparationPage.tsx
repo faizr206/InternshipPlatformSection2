@@ -2,7 +2,9 @@ import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { BookOpen, Check, ClipboardCheck, GraduationCap, KanbanSquare, Library, Plus } from "lucide-react";
 import { useState } from "react";
 import { p06, type Board, type ChainStep, type Module, type Submission } from "@/api/modules";
+import type { Role } from "@/api/types";
 import { ErrorNote, Field, Input, InlineForm, Loading, NativeSelect, Notice, Section, StatusBadge, TextArea, Timeline, fmtDate, statusLabel, useAction, useSkillNames } from "@/components/kit";
+import { NextStepBanner } from "@/components/NextStepBanner";
 import { Badge, Button, Card, EmptyState, Tabs, TabsContent, TabsList, TabsTrigger, type Tone } from "@/components/ui";
 import { useDemo } from "@/context/DemoContext";
 import { cn } from "@/lib/cn";
@@ -13,6 +15,11 @@ const SKILL_TONES: Record<string, Tone> = { none: "neutral", submitted: "blue", 
 const SkillBadge = ({ status, label }: { status: string; label: string }) => <Badge tone={SKILL_TONES[status] ?? "neutral"}>{label}</Badge>;
 /** The module tab that holds the student's next step (backend preparation/service.py next_step kinds). */
 const STEP_TABS: Record<string, string> = { learn: "learn", practise: "board", revise: "submit", retry: "submit", wait: "submit" };
+/** Who acts on each next step, for the "Your move" / "Waiting for" part of the shared banner. "none" (no gaps yet) and
+ * "done" have nobody to wait for. */
+const STEP_OWNERS: Record<string, Role[]> = {
+  learn: ["student"], practise: ["student"], revise: ["student"], retry: ["student"], wait: ["reviewer"], waiting_module: ["coordinator"],
+};
 
 export default function PreparationPage() {
   const { role } = useDemo();
@@ -49,9 +56,8 @@ function StudentPlan() {
   const tab = current.module_id === next.module_id ? STEP_TABS[next.kind] ?? "learn" : "learn";
   return (
     <div className="space-y-5">
-      <Notice tone={plan.data.next_step.kind === "done" ? "ok" : plan.data.next_step.kind === "revise" ? "warn" : "blue"}>
-        <strong>Next step:</strong> {plan.data.next_step.text}
-      </Notice>
+      <NextStepBanner text={next.text} owners={STEP_OWNERS[next.kind] ?? []} done={next.kind === "done"}
+        tone={["revise", "retry"].includes(next.kind) ? "warn" : "blue"} />
       <Section icon={<GraduationCap className="h-4 w-4" />} title="Preparation plan" subtitle="Gaps arrive from P05 matching (Prepare →) or from the coordinator">
         {plan.data.gaps.length === 0 ? <p className="text-[13px] text-muted">No skill gaps yet. Use “Prepare →” on a gap in Matching.</p> : (
           <div className="space-y-4">
@@ -269,19 +275,40 @@ function AllSubmissions() {
       {q.data.map((s) => {
         const latest = s.versions.at(-1)!;
         return (
-          <Section key={s.evidence_id} title={`${s.evidence_id} · ${s.display_name ?? s.student_id}`} subtitle={`${s.module?.title ?? s.module_id} · ${s.versions.length} version${s.versions.length === 1 ? "" : "s"}`}
-            action={<SkillBadge status={s.status} label={s.status_label} />}>
-            <div className="grid gap-4 lg:grid-cols-2">
-              <div><div className="mb-1.5 text-[11.5px] font-semibold tracking-wide text-muted uppercase">History</div><SubmissionHistory s={s} /></div>
-              <div><div className="mb-1.5 text-[11.5px] font-semibold tracking-wide text-muted uppercase">Board moves in version {latest.v}</div><MoveList log={latest.board.log} /></div>
+          <Card key={s.evidence_id} className="p-4">
+            <SubmissionHeading s={s} meta={`${s.versions.length} version${s.versions.length === 1 ? "" : "s"}`} />
+            <div className="mt-3 grid gap-4 text-[13px] lg:grid-cols-2">
+              <div><div className={SUBHEAD}>History</div><SubmissionHistory s={s} /></div>
+              <div><div className={SUBHEAD}>Board moves in version {latest.v}</div><MoveList log={latest.board.log} /></div>
             </div>
-          </Section>
+          </Card>
         );
       })}
     </div>
   );
 }
 
+const SUBHEAD = "mb-1.5 text-[11.5px] font-semibold tracking-wide text-muted uppercase";
+
+/** The top of a submission card, laid out like the Applications and Opportunities cards: the module as the title with
+ * the evidence ID small beside it, the student first in the line below, and the status on the right. */
+function SubmissionHeading({ s, meta }: { s: Submission; meta: string }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-[15px] font-semibold">{s.module?.title ?? s.module_id}</h3>
+          <span className="font-mono text-[11.5px] text-muted">{s.evidence_id}</span>
+        </div>
+        <p className="text-[13px] text-muted"><strong className="text-ink">{s.display_name ?? s.student_id}</strong> · {meta}</p>
+      </div>
+      <SkillBadge status={s.status} label={s.status_label} />
+    </div>
+  );
+}
+
+/** A submission waiting for review. As in the P03 listing queue, the work comes first and the decision form sits in
+ * the card's footer. */
 function ReviewCard({ s }: { s: Submission }) {
   const m = s.module!;
   const [checks, setChecks] = useState<boolean[]>(m.checklist.map(() => false));
@@ -291,36 +318,39 @@ function ReviewCard({ s }: { s: Submission }) {
   const decide = (d: string) => action.run(() => p06.review(s.evidence_id, d, checks, comment),
     d === "demonstrated" ? "Demonstrated: the profile gets reviewed evidence and matching reruns" : d === "revision" ? "Revision requested" : "Recorded as not yet demonstrated");
   return (
-    <Section title={`${s.evidence_id} · ${s.display_name}`} subtitle={`${m.title} · version ${latest.v} · ${fmtDate(latest.at)}`}>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="space-y-3 text-[13px]">
-          <p className="rounded-ctl bg-bg p-3">{latest.explanation}</p>
-          <div>
-            <div className="mb-1 text-[11.5px] font-semibold tracking-wide text-muted uppercase">Board snapshot</div>
-            <ul className="space-y-0.5">{latest.board.items.map((i) => <li key={i.key}><span className="font-mono text-[11.5px]">{i.key}</span> {i.summary} · <em>{i.assignee || "no owner"}</em> · {statusLabel(i.status)}</li>)}</ul>
-            <div className="mt-2.5 mb-1 text-[11.5px] font-semibold tracking-wide text-muted uppercase">Status moves ({latest.board.log.length})</div>
-            <MoveList log={latest.board.log} />
-          </div>
-          {s.reviews.length > 0 && <SubmissionHistory s={s} />}
+    <Card className="p-4">
+      <SubmissionHeading s={s} meta={`version ${latest.v} · submitted ${fmtDate(latest.at)}`} />
+      <p className="mt-2 rounded-ctl bg-bg px-3 py-2 text-[13px] text-ink/85">{latest.explanation}</p>
+      <div className="mt-3 grid gap-4 text-[13px] lg:grid-cols-2">
+        <div>
+          <div className={SUBHEAD}>Board snapshot</div>
+          <ul className="space-y-0.5">{latest.board.items.map((i) => <li key={i.key}><span className="font-mono text-[11.5px]">{i.key}</span> {i.summary} · <em>{i.assignee || "no owner"}</em> · {statusLabel(i.status)}</li>)}</ul>
         </div>
-        <div className="space-y-3">
-          <fieldset className="space-y-1.5">
-            <legend className="mb-1 text-[12.5px] font-semibold">Checklist (all must be met to record demonstrated)</legend>
+        <div>
+          <div className={SUBHEAD}>Status moves ({latest.board.log.length})</div>
+          <MoveList log={latest.board.log} />
+        </div>
+      </div>
+      {s.reviews.length > 0 && <div className="mt-3 text-[13px]"><div className={SUBHEAD}>Earlier versions and reviews</div><SubmissionHistory s={s} /></div>}
+      <div className="mt-3 space-y-3 border-t border-line pt-3">
+        <fieldset>
+          <legend className="mb-1 text-[12.5px] font-semibold">Checklist <span className="font-normal text-muted">(all must be met to record demonstrated)</span></legend>
+          <div className="grid gap-1 sm:grid-cols-2">
             {m.checklist.map((c, i) => (
               <label key={c} className="flex items-start gap-2 text-[13px]">
                 <input type="checkbox" className="mt-1" checked={checks[i]} onChange={() => setChecks(checks.map((x, j) => (j === i ? !x : x)))} />{c}
               </label>
             ))}
-          </fieldset>
-          <Field label="Comment (required for a revision or not yet)"><TextArea value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="primary" size="sm" disabled={action.pending} onClick={() => decide("demonstrated")}>Demonstrated</Button>
-            <Button size="sm" disabled={action.pending} onClick={() => decide("revision")}>Request revision</Button>
-            <Button size="sm" disabled={action.pending} onClick={() => decide("not_yet")}>Not yet</Button>
           </div>
+        </fieldset>
+        <Field label="Comment (required for a revision or not yet)"><TextArea value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" size="sm" disabled={action.pending} onClick={() => decide("demonstrated")}>Demonstrated</Button>
+          <Button size="sm" disabled={action.pending} onClick={() => decide("revision")}>Request revision</Button>
+          <Button size="sm" disabled={action.pending} onClick={() => decide("not_yet")} className="text-bad">Not yet</Button>
         </div>
       </div>
-    </Section>
+    </Card>
   );
 }
 
