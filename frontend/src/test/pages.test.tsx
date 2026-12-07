@@ -1,9 +1,10 @@
 /** Page tests: each module page renders the right controls for a role and calls the right endpoint. */
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as modules from "@/api/modules";
 import type { Evaluation, Listing, Recommendation } from "@/api/modules";
+import { StatusBadge } from "@/components/kit";
 import { STORAGE_KEY } from "@/context/DemoContext";
 import { renderApp } from "./render";
 
@@ -173,6 +174,25 @@ describe("Preparation (P06)", () => {
     await userEvent.type(box, " Each move now says why.");
     await userEvent.click(screen.getByRole("button", { name: "Submit version 2" }));
     await waitFor(() => expect(submit).toHaveBeenCalledWith("COOP-B001", "MOD-JIRA-101", "First explanation. Each move now says why."));
+  });
+
+  it("shows the reviewer's board snapshot in words, and 'not yet' in the same colour as the shared status badge", async () => {
+    as("reviewer");
+    const snapshot: modules.Board = { items: [{ key: "OPS-101", summary: "Clean the gate data", assignee: "Layla Hassan", status: "inprogress" }], log: [] };
+    vi.spyOn(modules.p06, "queue").mockResolvedValue([{
+      ...decided, status: "submitted", status_label: "Awaiting review", reviews: [],
+      versions: [{ v: 1, at: day, explanation: "First explanation.", board: snapshot }],
+    }]);
+    vi.spyOn(modules.p06, "submissions").mockResolvedValue([{
+      ...decided, status: "not_yet", status_label: "Not yet demonstrated",
+      reviews: [decided.reviews[0], { ...decided.reviews[1], decision: "not_yet", comment: "No reasons on the moves." }],
+    }]);
+    renderApp("/preparation");
+    expect(await screen.findByText(/Clean the gate data/)).toHaveTextContent("OPS-101 Clean the gate data · Layla Hassan · In progress");
+    await userEvent.click(screen.getByRole("tab", { name: "All submissions" }));
+    const badge = await screen.findByText("Not yet demonstrated");
+    const shared = render(<StatusBadge status="not_yet" />).container.firstElementChild!;
+    expect(badge.className).toBe(shared.className);
   });
 });
 

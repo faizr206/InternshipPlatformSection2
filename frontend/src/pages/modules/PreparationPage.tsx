@@ -7,8 +7,9 @@ import { Badge, Button, Card, EmptyState, Tabs, TabsContent, TabsList, TabsTrigg
 import { useDemo } from "@/context/DemoContext";
 import { cn } from "@/lib/cn";
 
-/** Skill status in the backend's words (skill_status_label / status_label), never the raw value ("none"). */
-const SKILL_TONES: Record<string, Tone> = { none: "neutral", submitted: "blue", revision: "warn", not_yet: "warn", demonstrated: "ok" };
+/** Skill status in the backend's words (skill_status_label / status_label), never the raw value ("none"). The colours
+ * are the shared StatusBadge's (kit.tsx STATUS_TONES), so a status looks the same on every team's page. */
+const SKILL_TONES: Record<string, Tone> = { none: "neutral", submitted: "blue", revision: "warn", not_yet: "bad", demonstrated: "ok" };
 const SkillBadge = ({ status, label }: { status: string; label: string }) => <Badge tone={SKILL_TONES[status] ?? "neutral"}>{label}</Badge>;
 /** The module tab that holds the student's next step (backend preparation/service.py next_step kinds). */
 const STEP_TABS: Record<string, string> = { learn: "learn", practise: "board", revise: "submit", retry: "submit", wait: "submit" };
@@ -215,7 +216,7 @@ function SubmissionHistory({ s }: { s: Submission }) {
     const r = s.reviews[i];
     return [
       { at: v.at, title: `Version ${v.v} submitted`, body: v.explanation, tone: undefined },
-      ...(r ? [{ at: r.at, title: `${r.by}: ${statusLabel(r.decision).toLowerCase()}`, body: `${r.comment} (${r.checklist.filter(Boolean).length}/${r.checklist.length} criteria)`, tone: r.decision === "demonstrated" ? "ok" as const : "warn" as const }] : []),
+      ...(r ? [{ at: r.at, title: `${r.by}: ${statusLabel(r.decision).toLowerCase()}`, body: `${r.comment} (${r.checklist.filter(Boolean).length}/${r.checklist.length} criteria)`, tone: SKILL_TONES[r.decision] }] : []),
     ];
   });
   return <Timeline items={items.map((i) => ({ title: i.title, meta: fmtDate(i.at), body: i.body, tone: i.tone }))} />;
@@ -296,7 +297,7 @@ function ReviewCard({ s }: { s: Submission }) {
           <p className="rounded-ctl bg-bg p-3">{latest.explanation}</p>
           <div>
             <div className="mb-1 text-[11.5px] font-semibold tracking-wide text-muted uppercase">Board snapshot</div>
-            <ul className="space-y-0.5">{latest.board.items.map((i) => <li key={i.key}><span className="font-mono text-[11.5px]">{i.key}</span> {i.summary} · <em>{i.assignee || "no owner"}</em> · {i.status}</li>)}</ul>
+            <ul className="space-y-0.5">{latest.board.items.map((i) => <li key={i.key}><span className="font-mono text-[11.5px]">{i.key}</span> {i.summary} · <em>{i.assignee || "no owner"}</em> · {statusLabel(i.status)}</li>)}</ul>
             <div className="mt-2.5 mb-1 text-[11.5px] font-semibold tracking-wide text-muted uppercase">Status moves ({latest.board.log.length})</div>
             <MoveList log={latest.board.log} />
           </div>
