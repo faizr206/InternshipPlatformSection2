@@ -267,3 +267,79 @@ def test_roles_are_enforced(client):
     assert log(client, pid, actor_role="supervisor").status_code == 403
     assert client.put(f"/api/p07/placements/{pid}/judgements/LO1", json={**SUP, "level": "none"}).status_code == 403
     assert client.post(f"/api/p07/placements/{pid}/final-review", json={**COORD, "outcomes": {}, "summary": "", "next_goal": ""}).status_code == 403
+
+
+# --- Next step and the advisor's placements (Sprint 4) ---
+def test_p07_next_step_names_status_and_who_acts(client):
+    """The record says what the placement needs next and which roles act, from arrival to the final review."""
+    def step():
+        s = client.get(f"/api/p07/students/{LAYLA}").json()["next_step"]
+        return s["status"], s["owners"]
+
+    pid = with_placement(client)
+    assert step() == ("advisor_needed", ["coordinator"])
+    client.post(f"/api/p07/placements/{pid}/advisor", json={**COORD, "advisor": "Dr. Ahmed Youssef"})
+    assert step() == ("goals_needed", ["student"])
+    for text, los in GOALS:
+        client.post(f"/api/p07/placements/{pid}/agreement/goals", json={**S, "text": text, "outcomes": los})
+    assert step() == ("agreement_signoff", ["student", "supervisor", "advisor"])
+    client.post(f"/api/p07/placements/{pid}/agreement/sign", json=S)
+    assert step() == ("agreement_signoff", ["supervisor", "advisor"])
+    for role in (SUP, ADV):
+        client.post(f"/api/p07/placements/{pid}/agreement/sign", json=role)
+    today(client, "2027-01-20")
+    assert step() == ("period_upcoming", ["student"])
+
+    today(client, "2027-02-18")
+    assert step() == ("period_in_progress", ["student"])
+    log_id = log(client, pid).json()["log_id"]
+    assert step() == ("log_acknowledgement", ["supervisor"])
+    client.post(f"/api/p07/logs/{log_id}/request-detail", json={**SUP, "text": "Say who uses the dashboard."})
+    status, owners = step()
+    assert (status, owners) == ("log_revision", ["student"])
+    assert log_id in client.get(f"/api/p07/students/{LAYLA}").json()["next_step"]["text"]
+    client.post(f"/api/p07/logs/{log_id}/revise", json={**S, "text": "Mapped the data sources; the ground-ops leads "
+                                                                     "use the weekly cut-off dashboard."})
+    assert step() == ("log_acknowledgement", ["supervisor"])
+    client.post(f"/api/p07/logs/{log_id}/acknowledge", json=SUP)
+    client.post(f"/api/p07/placements/{pid}/actions",
+                json={**ADV, "text": "Add evidence for teamwork (LO3)", "owner": "student", "due": "2027-03-01"})
+    today(client, "2027-03-05")
+    assert step() == ("action_overdue", ["student"])
+    client.post("/api/p07/actions/ACT-01/close", json={**S, "closure": "Peer feedback added"})
+    assert step() == ("period_in_progress", ["student"])
+
+    today(client, "2027-06-02")
+    log(client, pid, "Planned the night-shift dashboard for the next period with ops.")  # Period 2: not a P1 step
+    assert step() == ("period_ended", ["supervisor", "advisor"])
+    client.post(f"/api/p07/placements/{pid}/employer-feedback", json={
+        **SUP, "would_host": "yes", "text": "Layla delivered a dashboard the team now uses every week and presented well."})
+    assert step() == ("period_ended", ["advisor"])
+    client.post(f"/api/p07/placements/{pid}/final-review", json={
+        **ADV, "summary": "Steady first period: logs kept weekly and the supervisor's questions were answered well.",
+        "next_goal": "Own one analysis end to end", "outcomes": {"LO1": "none", "LO2": "none", "LO3": "none", "LO4": "none"}})
+    assert step() == ("complete", [])
+
+
+def test_p07_02_advisor_lists_own_placements_without_contact_for_students(client):
+    """P7-02: an advisor sees their own interns' progress in one place; supervisor contact stays with staff."""
+    contact = "supervisor.ops@example.test"  # synthetic
+    client.post("/api/p07/placements/import", json={**COORD, "records": [
+        {**PL, "supervisor_contact": contact},
+        {**PL, "placement_id": "PL-0002", "student_id": "COOP-B002", "opportunity_id": "OP-031", "supervisor_contact": contact}]})
+    client.post("/api/p07/placements/PL-0001/advisor", json={**COORD, "advisor": "Dr. Ahmed Youssef"})
+    client.post("/api/p07/placements/PL-0002/advisor", json={**COORD, "advisor": "Dr. Lina Farouk"})
+    client.post("/api/p07/placements/PL-0001/agreement/goals", json={**S, "text": GOALS[0][0], "outcomes": GOALS[0][1]})
+
+    mine = client.get("/api/p07/placements", params={"advisor": "Dr. Ahmed Youssef", "viewer_role": "advisor"}).json()
+    assert [(p["placement_id"], p["display_name"], p["agreement_status"]) for p in mine] == [
+        ("PL-0001", "Layla Hassan", "draft")]
+    assert mine[0]["supervisor_contact"] == contact
+    assert mine[0]["next_step"]["status"] == "goals_needed" and "1 of 3" in mine[0]["next_step"]["text"]
+    assert mine[0]["counts"] == {"logs_awaiting_supervisor": 0, "overdue_actions": 0}
+
+    everyone = client.get("/api/p07/placements", params={"viewer_role": "coordinator"}).json()
+    assert [p["placement_id"] for p in everyone] == ["PL-0001", "PL-0002"]
+    for listing in (client.get("/api/p07/placements").json(),
+                    client.get("/api/p07/placements", params={"viewer_role": "student"}).json()):
+        assert len(listing) == 2 and all("supervisor_contact" not in p for p in listing)

@@ -161,6 +161,14 @@ export interface Goal { goal_id: string; text: string; outcomes: string[] }
 /** seq numbers versions and feedback in recording order, so same-day history keeps its order (older records may lack it). */
 export interface LogEntry { log_id: string; week: number; date: string; goal_id: string | null; status: string; period: string; versions: { v: number; seq?: number; at: string; text: string; evidence: string[] }[]; feedback: { seq?: number; at: string; by: string; type: string; text: string }[] }
 export interface ActionItem { action_id: string; text: string; owner: string; due: string; status: string; closure: string; closed_at: string | null; created_by: string; overdue: boolean }
+/** What the placement needs next and which roles act (none once Period 1 is complete). */
+export interface NextStep { status: string; text: string; owners: Role[] }
+/** One row of GET /api/p07/placements (supervisor_contact only for staff viewers). */
+export interface P07PlacementSummary {
+  placement_id: string; student_id: string; display_name: string; employer_name: string; role: string; period_start: string; period_end: string;
+  academic_advisor: string | null; supervisor_contact?: string | null; agreement_status: string;
+  counts: { logs_awaiting_supervisor: number; overdue_actions: number }; next_step: NextStep;
+}
 export interface P07Record {
   student_id: string; display_name: string; today: string; outcomes: { outcome_id: string; name: string }[];
   advisors: { id: string; name: string }[];
@@ -176,9 +184,11 @@ export interface P07Record {
   actions?: ActionItem[];
   final?: { employer: { by: string; at: string; text: string; would_host: string } | null; advisor: { by: string; at: string; outcomes: Record<string, string>; summary: string; next_goal: string } | null };
   counts?: { logs_awaiting_supervisor: number; overdue_actions: number };
+  next_step?: NextStep;
 }
 export const p07 = {
   record: (sid: string, role: Role) => request<P07Record>(`/api/p07/students/${sid}`, { query: { viewer_role: role } }),
+  placements: (role: Role, advisor?: string) => request<P07PlacementSummary[]>("/api/p07/placements", { query: { viewer_role: role, advisor } }),
   assignAdvisor: (pid: string, advisor: string) => post(`/api/p07/placements/${pid}/advisor`, act("coordinator", { advisor })),
   addGoal: (pid: string, text: string, outcomes: string[]) => post(`/api/p07/placements/${pid}/agreement/goals`, act("student", { text, outcomes })),
   removeGoal: (pid: string, gid: string) => post(`/api/p07/placements/${pid}/agreement/goals/${gid}/remove`, act("student")),
