@@ -39,11 +39,16 @@ cd frontend && npm install && npm run dev                          # http://127.
 `npm run build` in `frontend/` writes `frontend/dist`, which the backend serves at
 http://127.0.0.1:8000, so the whole platform runs from one process.
 
+**Serve it for other people** (the demo, peer tests): `scripts/serve.sh --tunnel` builds the frontend, starts one
+backend process and prints a public https link through a free Cloudflare quick tunnel. Setup on a Linux computer,
+the key file, keeping it running and the risks: [docs/hosting.md](docs/hosting.md).
+
 **Demo data:** use the date/scenario menu in the top bar, or
 `curl -X POST "http://127.0.0.1:8000/api/demo/reset?scenario=midpoint"`. Scenarios: `fresh` (23 Nov 2026),
 `reviewed` (Jira demonstrated, profile v3), `midpoint` (PL-0001 at Emirates Group, week 7), `end` (ready for
-the final review). **Assistant model (optional):** copy `backend/.env.example` to `backend/.env` and add an
-OpenRouter key; without it the assistant quotes approved answers only.
+the final review). **Assistant model (optional):** the school's OpenRouter key goes in
+`~/.config/coop-platform/secrets.env` (`chmod 600`) on the machine that runs the backend, never in the repo
+(see `backend/.env.example`). Without it the assistant quotes approved answers only.
 
 ## Test
 
