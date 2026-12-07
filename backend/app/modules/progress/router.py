@@ -80,10 +80,11 @@ def read_record(student_id: str, viewer_role: str = "student"):
 
 
 @router.get("/placements")
-def list_placements():
+def list_placements(advisor: str | None = None, viewer_role: str = "student"):
+    """Placements in P07 (only one advisor's with ?advisor=), each with the student's name, agreement status, counts
+    and next step. The supervisor contact is left out unless a staff role asks (viewer_role)."""
     with db.connect() as conn:
-        return [service.load_placement(conn, r["placement_id"])
-                for r in conn.execute("SELECT placement_id FROM p07_placements ORDER BY placement_id")]
+        return service.placements(conn, advisor, viewer_role)
 
 
 @router.post("/placements/import", status_code=201)
@@ -106,14 +107,16 @@ def assign_advisor(placement_id: str, body: AdvisorIn):
 def add_goal(placement_id: str, body: GoalIn):
     require_role(body.actor_role, "student", "draft learning goals")
     with db.connect() as conn:
-        return service.add_goal(conn, placement_id, body.text, body.outcomes)
+        return service.add_goal(conn, placement_id, body.text, body.outcomes,
+                                actor("student", body.actor_name, conn, _student_of(conn, placement_id)))
 
 
 @router.post("/placements/{placement_id}/agreement/goals/{goal_id}/remove")
 def remove_goal(placement_id: str, goal_id: str, body: Actor):
     require_role(body.actor_role, "student", "remove a learning goal")
     with db.connect() as conn:
-        return service.remove_goal(conn, placement_id, goal_id)
+        return service.remove_goal(conn, placement_id, goal_id,
+                                   actor("student", body.actor_name, conn, _student_of(conn, placement_id)))
 
 
 @router.post("/placements/{placement_id}/agreement/sign", status_code=201)

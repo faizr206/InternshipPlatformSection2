@@ -209,13 +209,15 @@ cases, how a result is challenged, and limitations.
 | Record | Fields |
 |---|---|
 | Placement (`p07_placements`) | placement_id, student_id, opportunity_id/version, application_id, employer_name, location, role, period_start/end, supervisor_name, supervisor_contact (staff only), academic_advisor, advisor_assigned_by/at, status `university_confirmed`, confirmed_by/at, received_at |
-| Learning agreement (`p07_agreements`) | goals [{goal_id `G1`–`G3`, text ≥ 10 characters, outcomes[]}] (exactly 3), status `draft`/`agreed`, signoffs {student, supervisor, advisor: date or null} |
-| Log entry (`p07_logs`) | log_id `LOG-01`, week, date, goal_id, status `submitted`/`feedback`/`revised`/`acknowledged`, period `P1`/`P2`, versions {v, at, text ≥ 8 words, evidence[]}, feedback {at, by, type `note`/`request`, text} |
-| Evidence (`p07_evidence`) | evidence_id `EV-0101`…, title, date, source (`Student`, `Supervisor`, `Peer`). Reviewed P06 evidence is listed too, with source `P06` |
-| Judgement (`p07_judgements`) | outcome_id, level `none`/`developing`/`achieved`, evidence[] (required unless `none`), by, at |
+| Learning agreement (`p07_agreements`) | goals [{goal_id `G1`–`G3`, text ≥ 10 characters, outcomes[]}] (exactly 3), status `draft`/`agreed`, signoffs {student, supervisor, advisor: date or null} (simulated: no e-signature) |
+| Log entry (`p07_logs`) | log_id `LOG-01`, week, date, goal_id, status `submitted`/`feedback`/`revised`/`acknowledged`, period `P1`/`P2`, versions {v, seq, at, text ≥ 8 words, evidence[]}, feedback {seq, at, by, type `note`/`request`, text}. `seq` numbers versions and feedback together in recording order (1, 2, 3 …), so a history from one day still reads in the order it happened |
+| Evidence (`p07_evidence`) | evidence_id `EV-0101`…, title, date, source (`Student`, `Supervisor`, `Peer`). Reviewed P06 evidence is listed too, with source `P06`. In the student record each item also has `in_period` (dated inside the placement period) and `usable` (can support a Period 1 judgement: `in_period` and not after the demo date, or source `P06`) |
+| Judgement (`p07_judgements`) | outcome_id, level `none`/`developing`/`achieved`, evidence[] (required unless `none`; usable evidence only), by, at |
 | Milestone (`p07_milestones`) | milestone_id `MS-1`, text, done, done_at. Never demonstrates an outcome |
 | Action (`p07_actions`) | action_id `ACT-01`, text ≥ 8 characters, owner (`student`/`supervisor`/`advisor`/`coordinator`), due, status `open`/`closed`, closure ≥ 5 characters, closed_at, overdue (derived from the demo date) |
 | Final review (`p07_final_reviews`) | employer {by, at, text ≥ 10 words, would_host}; advisor {by, at, outcomes {LO: level}, summary ≥ 10 words, next_goal, period `P1`} |
+| Next step (worked out, not stored) | next_step {status, text, owners[]} in the student record and in each placement summary. owners are the roles that act now (empty when complete). Statuses in order: `advisor_needed`, `goals_needed`, `agreement_signoff`, `log_revision`, `log_acknowledgement`, `action_overdue`, `complete`, `period_upcoming`, `period_in_progress`, `period_ended`. Period 2 logs are not part of Period 1's steps |
+| Placement summary (`GET /api/p07/placements`) | the placement fields plus display_name, agreement_status, counts {logs_awaiting_supervisor, overdue_actions}, next_step. `?advisor=` keeps one advisor's placements (P7-02). supervisor_contact is left out unless `viewer_role` is a staff role (default `student`) |
 
 **Rules:**
 - Placements:
@@ -224,7 +226,10 @@ cases, how a result is challenged, and limitations.
   - the listing must be published;
   - the period must be a valid date range.
 - The advisor signs only after being assigned. The agreement locks when all three have signed.
+- Adding or removing a goal resets the sign-offs and is logged (`goal_added`, `goal_removed`).
 - A revision must change the log text.
+- A judgement accepts only usable evidence. Evidence from another period, or dated after the demo date, returns
+  `422` with `errors.evidence_ids` naming it.
 - An outcome can be `achieved` in the final review only with evidence dated inside the period, or reviewed
   P06 evidence. Period 2 logs and evidence never count for Period 1.
 
