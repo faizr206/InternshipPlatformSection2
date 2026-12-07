@@ -210,6 +210,21 @@ describe("Co-op placement (P07)", () => {
     expect(titles).toEqual(["Version 1", "R. Khan: asked for more detail", "Version 2", "R. Khan: note"]);
   });
 
+  it("titles each log entry by its week with the log ID small, like the Applications cards, and keeps the actions in the card", async () => {
+    as("supervisor");
+    vi.spyOn(modules.p07, "record").mockResolvedValue(record({
+      logs: [{ log_id: "LOG-01", week: 3, date: "2027-02-18", goal_id: "G1", status: "submitted", period: "P1",
+        versions: [{ v: 1, seq: 1, at: "2027-02-18", text: "First version of the entry.", evidence: [] }], feedback: [] }],
+    }));
+    renderApp("/placement");
+    await userEvent.click(await screen.findByRole("tab", { name: /Logbook/ }));
+    const card = (await screen.findByRole("heading", { name: "Week 3" })).closest("div.rounded-card") as HTMLElement;
+    expect(within(card).getByText("LOG-01")).toHaveClass("font-mono", "text-muted");
+    expect(within(card).getByText("18 Feb 2027 · supports G1")).toBeInTheDocument();
+    expect(within(card).getByText("Submitted")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Acknowledge" })).toBeInTheDocument();
+  });
+
   it("names the period on the final review and keeps plain level words", async () => {
     as("advisor");
     vi.spyOn(modules.p07, "record").mockResolvedValue(record({

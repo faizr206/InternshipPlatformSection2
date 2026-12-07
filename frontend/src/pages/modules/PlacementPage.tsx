@@ -5,8 +5,9 @@ import { Link } from "react-router-dom";
 import { p07, type Goal, type LogEntry, type NextStep, type P07Record } from "@/api/modules";
 import type { Role } from "@/api/types";
 import { ErrorNote, Field, Input, InlineForm, KeyValues, Loading, NativeSelect, Notice, Section, SkillChip, StatusBadge, TextArea, Timeline, fmtDate, useAction, useSkillNames } from "@/components/kit";
+import { NextStepBanner } from "@/components/NextStepBanner";
 import { Badge, Button, Card, EmptyState, Tabs, TabsContent, TabsList, TabsTrigger, buttonStyles, type Tone } from "@/components/ui";
-import { roleLabel, useDemo } from "@/context/DemoContext";
+import { useDemo } from "@/context/DemoContext";
 import { cn } from "@/lib/cn";
 import { usePersona } from "@/lib/personas";
 
@@ -71,20 +72,13 @@ function AdvisorPlacements() {
   );
 }
 
-/** What the placement needs next, who acts, and a shortcut to the tab where it is done. */
-function NextStepNotice({ step, role, tab, onOpen }: { step: NextStep; role: Role; tab: string; onOpen: (tab: string) => void }) {
-  const done = step.owners.length === 0;
-  const mine = step.owners.includes(role);
+/** What the placement needs next, who acts, and a shortcut to the tab where it is done (the banner P06 also uses). */
+function PlacementNextStep({ step, tab, onOpen }: { step: NextStep; tab: string; onOpen: (tab: string) => void }) {
   const target = STEP_TABS[step.status];
   return (
-    <Notice tone={done ? "ok" : ["action_overdue", "log_revision"].includes(step.status) ? "warn" : "blue"}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="font-semibold">{done ? "Complete" : "Next step"}</span>
-        {!done && (mine ? <Badge tone="gold">Your move</Badge> : <span>Waiting for: {step.owners.map(roleLabel).join(", ")}</span>)}
-        <span className="min-w-0 basis-full sm:basis-auto sm:flex-1">{step.text}</span>
-        {target && target !== tab && <Button size="sm" variant="secondary" onClick={() => onOpen(target)}>Open {TAB_LABELS[target]}</Button>}
-      </div>
-    </Notice>
+    <NextStepBanner text={step.text} owners={step.owners} done={step.owners.length === 0}
+      tone={["action_overdue", "log_revision"].includes(step.status) ? "warn" : "blue"}
+      action={target && target !== tab && <Button size="sm" variant="secondary" onClick={() => onOpen(target)}>Open {TAB_LABELS[target]}</Button>} />
   );
 }
 
@@ -113,7 +107,7 @@ function PlacementRecord() {
   }
   return (
     <Tabs value={tab} onValueChange={setTab} className="space-y-4">
-      {r.next_step && <NextStepNotice step={r.next_step} role={role} tab={tab} onOpen={setTab} />}
+      {r.next_step && <PlacementNextStep step={r.next_step} tab={tab} onOpen={setTab} />}
       <TabsList className="flex-wrap">
         <TabsTrigger value="overview">{TAB_LABELS.overview}</TabsTrigger>
         <TabsTrigger value="agreement">{TAB_LABELS.agreement}</TabsTrigger>
@@ -240,6 +234,8 @@ function Logbook({ r, role }: { r: P07Record; role: Role }) {
   );
 }
 
+/** One log entry as a flat card, like the Applications and Opportunities cards: the week as the title with the log ID
+ * small beside it, the status on the right, the versions and feedback in order, and the actions in the footer. */
 function LogCard({ l, role }: { l: LogEntry; role: Role }) {
   const action = useAction();
   const [revising, setRevising] = useState(false);
@@ -248,24 +244,40 @@ function LogCard({ l, role }: { l: LogEntry; role: Role }) {
     ...l.versions.map((x) => ({ seq: x.seq, at: x.at, title: `Version ${x.v}`, body: <>{x.text}{x.evidence.length > 0 && <span className="text-muted"> · evidence {x.evidence.join(", ")}</span>}</> })),
     ...l.feedback.map((f) => ({ seq: f.seq, at: f.at, title: `${f.by}: ${f.type === "request" ? "asked for more detail" : "note"}`, body: <>{f.text}</>, tone: f.type === "request" ? "warn" as const : "ok" as const })),
   ].sort((a, b) => (a.seq != null && b.seq != null ? a.seq - b.seq : a.at.localeCompare(b.at))); // seq: recording order
+  const canAcknowledge = role === "supervisor" && ["submitted", "revised"].includes(l.status);
+  const canRevise = role === "student" && ["submitted", "feedback"].includes(l.status);
   return (
-    <Section title={<>{l.log_id} · week {l.week}{l.period === "P2" && <Badge tone="neutral" className="ml-2">Period 2 · not counted for Period 1</Badge>}</>}
-      subtitle={`${fmtDate(l.date)}${l.goal_id ? ` · supports ${l.goal_id}` : ""}`} action={<StatusBadge status={l.status} />}>
-      <Timeline items={items.map((i) => ({ title: i.title, meta: fmtDate(i.at), body: i.body, tone: i.tone }))} />
-      {role === "supervisor" && ["submitted", "revised"].includes(l.status) && (
-        <div className="mt-3 grid gap-3 md:grid-cols-[auto_1fr] md:items-end">
-          <Button variant="primary" size="sm" disabled={action.pending} onClick={() => action.run(() => p07.acknowledge(l.log_id), `${l.log_id} acknowledged`)}>Acknowledge</Button>
-          <InlineForm label="Or ask for more detail (4+ words)" button="Request detail" variant="secondary" pending={action.pending}
-            onSubmit={(t) => action.run(() => p07.requestDetail(l.log_id, t), "Feedback request sent")} />
+    <Card className="p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[15px] font-semibold">Week {l.week}</h3>
+            <span className="font-mono text-[11.5px] text-muted">{l.log_id}</span>
+            {l.period === "P2" && <Badge tone="neutral">Period 2 · not counted for Period 1</Badge>}
+          </div>
+          <p className="text-[13px] text-muted">{fmtDate(l.date)}{l.goal_id ? ` · supports ${l.goal_id}` : ""}</p>
+        </div>
+        <StatusBadge status={l.status} />
+      </div>
+      <div className="mt-3"><Timeline items={items.map((i) => ({ title: i.title, meta: fmtDate(i.at), body: i.body, tone: i.tone }))} /></div>
+      {(canAcknowledge || canRevise) && (
+        <div className="mt-3 border-t border-line pt-3">
+          {canAcknowledge && (
+            <div className="grid gap-3 md:grid-cols-[auto_minmax(0,1fr)] md:items-end">
+              <Button variant="primary" size="sm" disabled={action.pending} onClick={() => action.run(() => p07.acknowledge(l.log_id), `${l.log_id} acknowledged`)}>Acknowledge</Button>
+              <InlineForm label="Or ask for more detail (4+ words)" button="Request detail" variant="secondary" pending={action.pending}
+                onSubmit={(t) => action.run(() => p07.requestDetail(l.log_id, t), "Feedback request sent")} />
+            </div>
+          )}
+          {canRevise && (revising ? (
+            <div className="space-y-2">
+              <Field label="Revised entry (must change the text)"><TextArea value={text} onChange={(e) => setText(e.target.value)} /></Field>
+              <Button variant="primary" size="sm" disabled={action.pending} onClick={() => action.run(() => p07.revise(l.log_id, text), "Revision sent", () => setRevising(false))}>Send revision</Button>
+            </div>
+          ) : <Button size="sm" variant={l.status === "feedback" ? "primary" : "secondary"} onClick={() => setRevising(true)}>Revise</Button>)}
         </div>
       )}
-      {role === "student" && ["submitted", "feedback"].includes(l.status) && (revising ? (
-        <div className="mt-3 space-y-2">
-          <Field label="Revised entry (must change the text)"><TextArea value={text} onChange={(e) => setText(e.target.value)} /></Field>
-          <Button variant="primary" size="sm" disabled={action.pending} onClick={() => action.run(() => p07.revise(l.log_id, text), "Revision sent", () => setRevising(false))}>Send revision</Button>
-        </div>
-      ) : <Button className="mt-3" size="sm" variant={l.status === "feedback" ? "primary" : "secondary"} onClick={() => setRevising(true)}>Revise</Button>)}
-    </Section>
+    </Card>
   );
 }
 
@@ -285,7 +297,7 @@ function Progress({ r, role }: { r: P07Record; role: Role }) {
           <ul className="space-y-3">
             {r.judgements?.map((j) => (
               <li key={j.outcome_id} className="rounded-ctl border border-line p-3 text-[13px]">
-                <div className="flex flex-wrap items-center gap-2"><strong>{j.outcome_id}</strong> {j.name} <LevelBadge level={j.level} />
+                <div className="flex flex-wrap items-center gap-2"><strong>{j.name}</strong> <span className="font-mono text-[11.5px] text-muted">{j.outcome_id}</span> <LevelBadge level={j.level} />
                   {j.evidence_missing && <Badge tone="warn">Evidence missing</Badge>}
                   {role === "advisor" && <Button size="sm" variant="ghost" className="ml-auto" onClick={() => { setJudging(j.outcome_id); setLevel(j.level === "none" ? "developing" : j.level); setEv(j.evidence); }}>Record judgement</Button>}
                 </div>
@@ -316,7 +328,7 @@ function Progress({ r, role }: { r: P07Record; role: Role }) {
           <ul className="space-y-2">
             {r.actions?.map((a) => (
               <li key={a.action_id} className="rounded-ctl border border-line p-3 text-[13px]">
-                <div className="flex flex-wrap items-center gap-2"><strong>{a.action_id}</strong> {a.text} <StatusBadge status={a.status} />{a.overdue && <Badge tone="bad">Overdue</Badge>}</div>
+                <div className="flex flex-wrap items-center gap-2"><strong>{a.text}</strong> <span className="font-mono text-[11.5px] text-muted">{a.action_id}</span> <StatusBadge status={a.status} />{a.overdue && <Badge tone="bad">Overdue</Badge>}</div>
                 <p className="text-muted">Owner: {a.owner} · due {fmtDate(a.due)} · set by {a.created_by}</p>
                 {a.status === "closed" && <p className="mt-1">Closure: {a.closure} ({fmtDate(a.closed_at)})</p>}
                 {a.status === "open" && (role === a.owner || role === "advisor") && (
@@ -352,7 +364,7 @@ function Progress({ r, role }: { r: P07Record; role: Role }) {
         <Section title="Evidence" subtitle={`Period 1: ${fmtDate(r.period?.start)} – ${fmtDate(r.period?.end)}`}>
           <ul className="space-y-1.5 text-[13px]">
             {r.evidence?.map((e) => (
-              <li key={e.evidence_id}><span className="font-mono text-[12px]">{e.evidence_id}</span> {e.title} <span className="text-muted">· {e.source} · {fmtDate(e.date)}</span>
+              <li key={e.evidence_id}><span className="font-mono text-[11.5px] text-muted">{e.evidence_id}</span> {e.title} <span className="text-muted">· {e.source} · {fmtDate(e.date)}</span>
                 {!e.in_period && <Badge tone={e.source === "P06" ? "ok" : "neutral"} className="ml-1">{e.source === "P06" ? "Reviewed in P06" : "Outside Period 1"}</Badge>}</li>
             ))}
           </ul>
@@ -413,7 +425,7 @@ function Final({ r, role }: { r: P07Record; role: Role }) {
         {outside.length > 0 && (
           <Section title="Evidence outside this period" subtitle={`Not counted towards ${period.label} (${fmtDate(period.start)} – ${fmtDate(period.end)}) and never shown as achieved`}>
             <ul className="space-y-1.5 text-[13px]">
-              {outside.map((e) => <li key={e.evidence_id}><span className="font-mono text-[12px]">{e.evidence_id}</span> {e.title} <span className="text-muted">· {fmtDate(e.date)}</span></li>)}
+              {outside.map((e) => <li key={e.evidence_id}><span className="font-mono text-[11.5px] text-muted">{e.evidence_id}</span> {e.title} <span className="text-muted">· {fmtDate(e.date)}</span></li>)}
             </ul>
           </Section>
         )}
