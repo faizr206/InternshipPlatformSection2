@@ -86,6 +86,49 @@ test("P05 → P06 → P01: Layla's Jira gap is prepared, reviewed and becomes re
   await expect(page.getByText(/Jira.*Reviewed/)).toBeVisible();
 });
 
+test("P06 revision: the reviewer sees each board move, asks for more, and the student revises the filled-in explanation", async ({ page }) => {
+  await reset(page, "fresh");
+  // Set-up through the API (the journey above drives these steps in the UI): Jira gap from P05, board moves, version 1.
+  const api = page.request;
+  const student = { actor_role: "student" };
+  const recs: { recommendation_id: string; opportunity_id: string }[] = await (await api.post("/api/students/COOP-B001/recommendations")).json();
+  const rec = recs.find((r) => r.opportunity_id === "OP-028")!;
+  expect((await api.post(`/api/recommendations/${rec.recommendation_id}/gaps/SK-JIRA/handoff`, { data: student })).ok()).toBeTruthy();
+  await api.put("/api/p06/students/COOP-B001/board/items/OPS-101/assignee", { data: { ...student, assignee: "Layla Hassan" } });
+  for (const [to, reason] of [["inprogress", "Started cleaning the gate data"], ["done", "Cleaned file shared with the team"]])
+    expect((await api.post("/api/p06/students/COOP-B001/board/items/OPS-101/move", { data: { ...student, to, reason } })).ok()).toBeTruthy();
+  const first = "I gave OPS-101 an owner and moved it from To do through In progress to Done once the cleaned file was " +
+    "shared, writing a reason on each move so the team can see what changed.";
+  expect((await api.post("/api/p06/students/COOP-B001/submissions", { data: { ...student, module_id: "MOD-JIRA-101", explanation: first } })).ok()).toBeTruthy();
+
+  await openAs(page, "reviewer", "/preparation");
+  const review = card(page, "EV-0001");
+  await expect(review).toContainText("To do → In progress · owner Layla Hassan");
+  await expect(review).toContainText("Started cleaning the gate data");
+  await review.getByRole("checkbox").first().check();
+  await review.getByLabel(/Comment/).fill("Say what happens next after each move.");
+  await review.getByRole("button", { name: "Request revision" }).click();
+  await toast(page, "Revision requested");
+
+  await openAs(page, "student", "/preparation");
+  const box = page.getByLabel(/Explain your board/); // the evidence tab opens for a revision
+  await expect(box).toHaveValue(first);
+  await expect(page.getByText(/Say what happens next after each move\. Your last version is filled in/)).toBeVisible();
+  await box.fill(`${first} After each move I now also say what happens next.`);
+  await page.getByRole("button", { name: "Submit version 2" }).click();
+  await toast(page, "Sent for review");
+
+  await openAs(page, "reviewer", "/preparation");
+  const again = card(page, "EV-0001");
+  await expect(again).toContainText("version 2");
+  for (const check of await again.getByRole("checkbox").all()) await check.check();
+  await again.getByRole("button", { name: "Demonstrated" }).click();
+  await toast(page, "Demonstrated");
+  await page.getByRole("tab", { name: "All submissions" }).click();
+  await expect(card(page, "EV-0001").getByText(/^(Version \d submitted|Maya Chen: .*)$/)).toHaveText(
+    ["Version 1 submitted", "Maya Chen: revision", "Version 2 submitted", "Maya Chen: demonstrated"]);
+});
+
 test("P04 → P07: application, offer, university confirmation, then the placement in P07", async ({ page }) => {
   await reset(page, "reviewed");
 

@@ -1,11 +1,12 @@
 /** Page tests: each module page renders the right controls for a role and calls the right endpoint. */
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as endpoints from "@/api/endpoints";
 import * as modules from "@/api/modules";
 import type { AssistantQuestion, AssistantStatus, Evaluation, Listing, Recommendation } from "@/api/modules";
 import type { AssistantAnswer } from "@/api/types";
+import { StatusBadge } from "@/components/kit";
 import { STORAGE_KEY } from "@/context/DemoContext";
 import { renderApp } from "./render";
 
@@ -200,6 +201,99 @@ describe("Preparation (P06)", () => {
     await userEvent.click(await screen.findByRole("checkbox", { name: "A" }));
     await userEvent.click(screen.getByRole("button", { name: "Request revision" }));
     await waitFor(() => expect(review).toHaveBeenCalledWith("EV-0001", "revision", [true, false], ""));
+  });
+
+  const jira: modules.Module = { module_id: "MOD-JIRA-101", skill_id: "SK-JIRA", status: "full", title: "Tracking team work in Jira", outcome: "Track team work on a board", minutes: 90,
+    resource: { title: "Jira basics", minutes: 30, parts: [] }, task: "Run a small sprint", checklist: ["A", "B"] };
+  const outlines: modules.Module[] = [
+    { module_id: "MOD-SQL-101", skill_id: "SK-SQL", status: "outline", title: "Querying data with SQL", outcome: "Write simple queries", minutes: 0, resource: null, task: "Outline task", checklist: [] },
+    { module_id: "MOD-VIZ-101", skill_id: "SK-VIZ", status: "outline", title: "Telling a story with charts", outcome: "Choose a fitting chart", minutes: 0, resource: null, task: "Outline task", checklist: [] },
+  ];
+  const day = "2026-11-25";
+  const moves = { items: [], log: [{ key: "OPS-101", from: "todo", to: "inprogress", reason: "Started cleaning the gate data", at: day, owner: "Layla Hassan" }] };
+  const decided: modules.Submission = {
+    evidence_id: "EV-0001", student_id: "COOP-B001", skill_id: "SK-JIRA", module_id: "MOD-JIRA-101", status: "demonstrated", status_label: "Demonstrated",
+    display_name: "Layla Hassan", module: jira,
+    versions: [{ v: 1, at: day, explanation: "First explanation.", board: moves }, { v: 2, at: day, explanation: "Second explanation.", board: moves }],
+    reviews: [{ at: day, by: "Maya Chen", decision: "revision", comment: "Explain why each status changed.", checklist: [true, false] },
+              { at: day, by: "Maya Chen", decision: "demonstrated", comment: "All criteria met.", checklist: [true, true] }],
+  };
+
+  it("keeps decided submissions under All submissions, with each board move and the history in order (P06 AC4)", async () => {
+    as("reviewer");
+    vi.spyOn(modules.p06, "queue").mockResolvedValue([]);
+    vi.spyOn(modules.p06, "submissions").mockResolvedValue([decided]);
+    renderApp("/preparation");
+    expect(await screen.findByRole("tab", { name: "Waiting for review (0)" })).toBeInTheDocument();
+    expect(screen.getByText("No evidence waiting for review")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("tab", { name: "All submissions" }));
+    expect(await screen.findByText("EV-0001 · Layla Hassan")).toBeInTheDocument();
+    expect(screen.getByText("Demonstrated")).toBeInTheDocument();
+    const titles = screen.getAllByText(/^(Version \d submitted|Maya Chen: .*)$/).map((el) => el.textContent);
+    expect(titles).toEqual(["Version 1 submitted", "Maya Chen: revision", "Version 2 submitted", "Maya Chen: demonstrated"]);
+    expect(screen.getByText(/To do → In progress/)).toHaveTextContent("OPS-101 To do → In progress · owner Layla Hassan");
+    expect(screen.getByText(/Started cleaning the gate data/)).toBeInTheDocument();
+  });
+
+  const gap = (extra: Partial<modules.PrepGap> = {}): modules.PrepGap => ({
+    gap_id: "GAP-0001", student_id: "COOP-B001", skill_id: "SK-JIRA", skill_name: "Jira", module_id: "MOD-JIRA-101", module_title: jira.title, module_status: "full",
+    source: "P05", reason: "Required for OP-028", opportunity_id: "OP-028", status: "open", created_at: day, skill_status: "none", skill_status_label: "Not yet demonstrated",
+    chain: [], ...extra,
+  });
+  const plan = (extra: Partial<modules.Plan> = {}): modules.Plan => ({
+    student_id: "COOP-B001", display_name: "Layla Hassan", today: day, gaps: [gap()], resources: {}, submissions: [],
+    next_step: { kind: "learn", module_id: "MOD-JIRA-101", text: "Start with the resource." }, ...extra,
+  });
+
+  it("shows the student's skill status in words and every module, including the outlines", async () => {
+    as("student");
+    vi.spyOn(modules.p06, "plan").mockResolvedValue(plan());
+    vi.spyOn(modules.p06, "modules").mockResolvedValue([jira, ...outlines]);
+    renderApp("/preparation");
+    expect(await screen.findByText("Not yet demonstrated")).toBeInTheDocument();
+    expect(screen.queryByText("None")).not.toBeInTheDocument();
+    expect(screen.getByText("Preparation modules (3)")).toBeInTheDocument();
+    expect(screen.getAllByText("Outline · in development")).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Show Querying data with SQL" }));
+    expect(await screen.findByText("Outline · in development", { selector: "p" })).toBeInTheDocument();
+    expect(screen.getByText("Outline task")).toBeInTheDocument();
+  });
+
+  it("opens the evidence tab for a revision with the last version filled in and the reviewer's comment shown", async () => {
+    as("student");
+    const asked: modules.Submission = { ...decided, status: "revision", status_label: "Revision requested", versions: [decided.versions[0]], reviews: [decided.reviews[0]] };
+    vi.spyOn(modules.p06, "plan").mockResolvedValue(plan({
+      gaps: [gap({ skill_status: "revision", skill_status_label: "Revision requested" })], submissions: [asked],
+      next_step: { kind: "revise", module_id: "MOD-JIRA-101", text: "Revise your evidence for “Tracking team work in Jira”. Maya Chen asked for changes." },
+    }));
+    vi.spyOn(modules.p06, "modules").mockResolvedValue([jira, ...outlines]);
+    const submit = vi.spyOn(modules.p06, "submit").mockResolvedValue({} as never);
+    renderApp("/preparation");
+    const box = await screen.findByLabelText(/Explain your board/);
+    expect(box).toHaveValue("First explanation.");
+    expect(screen.getByText(/Explain why each status changed\. Your last version is filled in below/)).toBeInTheDocument();
+    await userEvent.type(box, " Each move now says why.");
+    await userEvent.click(screen.getByRole("button", { name: "Submit version 2" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith("COOP-B001", "MOD-JIRA-101", "First explanation. Each move now says why."));
+  });
+
+  it("shows the reviewer's board snapshot in words, and 'not yet' in the same colour as the shared status badge", async () => {
+    as("reviewer");
+    const snapshot: modules.Board = { items: [{ key: "OPS-101", summary: "Clean the gate data", assignee: "Layla Hassan", status: "inprogress" }], log: [] };
+    vi.spyOn(modules.p06, "queue").mockResolvedValue([{
+      ...decided, status: "submitted", status_label: "Awaiting review", reviews: [],
+      versions: [{ v: 1, at: day, explanation: "First explanation.", board: snapshot }],
+    }]);
+    vi.spyOn(modules.p06, "submissions").mockResolvedValue([{
+      ...decided, status: "not_yet", status_label: "Not yet demonstrated",
+      reviews: [decided.reviews[0], { ...decided.reviews[1], decision: "not_yet", comment: "No reasons on the moves." }],
+    }]);
+    renderApp("/preparation");
+    expect(await screen.findByText(/Clean the gate data/)).toHaveTextContent("OPS-101 Clean the gate data · Layla Hassan · In progress");
+    await userEvent.click(screen.getByRole("tab", { name: "All submissions" }));
+    const badge = await screen.findByText("Not yet demonstrated");
+    const shared = render(<StatusBadge status="not_yet" />).container.firstElementChild!;
+    expect(badge.className).toBe(shared.className);
   });
 });
 
