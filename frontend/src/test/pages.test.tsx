@@ -250,3 +250,84 @@ describe("Opportunities (P02)", () => {
     expect(screen.getByText("Junior Data Engineer")).toBeInTheDocument();
   });
 });
+
+describe("Co-op placement (P07)", () => {
+  const record = (extra: Partial<modules.P07Record> = {}): modules.P07Record => ({
+    student_id: "COOP-B001", display_name: "Layla Hassan", today: "2027-06-02",
+    outcomes: [{ outcome_id: "LO1", name: "Apply analysis" }, { outcome_id: "LO3", name: "Teamwork" }],
+    advisors: [{ id: "ADV-1", name: "Advisor One" }], readiness: { demonstrated: [], in_progress: [] },
+    placement: {
+      placement_id: "PL-0001", employer_name: "Emirates Group", role: "Aviation Analytics Intern", location: "Dubai",
+      period_start: "2027-02-01", period_end: "2027-05-31", supervisor_name: "R. Khan", supervisor_contact: null,
+      academic_advisor: "Advisor One", confirmed_by: "Sara Al Hammadi", received_at: "2026-12-14", opportunity_id: "OP-028", application_id: "APP-1",
+    },
+    period: { label: "Period 1", start: "2027-02-01", end: "2027-05-31" },
+    agreement: { goals: [], status: "agreed", signoffs: { student: "2027-02-02", supervisor: "2027-02-03", advisor: "2027-02-04" } },
+    logs: [], milestones: [], actions: [], final: { employer: null, advisor: null }, counts: { logs_awaiting_supervisor: 0, overdue_actions: 0 },
+    evidence: [
+      { evidence_id: "EV-0001", title: "Jira board (reviewed in P06)", date: "2026-11-28", source: "P06", in_period: false, usable: true },
+      { evidence_id: "EV-0101", title: "OTP dashboard v1", date: "2027-02-18", source: "Student", in_period: true, usable: true },
+      { evidence_id: "EV-0105", title: "Night-shift plan (Period 2)", date: "2027-06-02", source: "Student", in_period: false, usable: false },
+    ],
+    judgements: [
+      { outcome_id: "LO1", name: "Apply analysis", level: "developing", evidence: ["EV-0101"], by: "Advisor One", at: "2027-03-15", evidence_missing: false },
+      { outcome_id: "LO3", name: "Teamwork", level: "none", evidence: [], by: null, at: null, evidence_missing: true },
+    ],
+    ...extra,
+  });
+
+  it("lets the advisor pick only evidence from this period, and says 'Not yet evidenced' instead of 'None' (P07 AC4)", async () => {
+    as("advisor");
+    vi.spyOn(modules.p07, "record").mockResolvedValue(record());
+    const judge = vi.spyOn(modules.p07, "judge").mockResolvedValue({} as never);
+    renderApp("/placement");
+    await userEvent.click(await screen.findByRole("tab", { name: /Progress & actions/ }));
+    const lo3 = screen.getByText("Teamwork", { selector: "li *" }).closest("li")!;
+    expect(within(lo3).getByText("Not yet evidenced")).toBeInTheDocument();
+    expect(screen.queryByText("None")).not.toBeInTheDocument();
+    await userEvent.click(within(lo3).getByRole("button", { name: "Record judgement" }));
+    expect(within(lo3).getByRole("checkbox", { name: "EV-0101" })).toBeInTheDocument();
+    expect(within(lo3).getByRole("checkbox", { name: "EV-0001 (reviewed in P06)" })).toBeInTheDocument();
+    expect(within(lo3).queryByRole("checkbox", { name: /EV-0105/ })).not.toBeInTheDocument();
+    expect(within(lo3).getByText("Not usable for Period 1: EV-0105 (2 Jun 2027)")).toBeInTheDocument();
+    await userEvent.click(within(lo3).getByRole("checkbox", { name: "EV-0101" }));
+    await userEvent.click(within(lo3).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(judge).toHaveBeenCalledWith("PL-0001", "LO3", "developing", ["EV-0101"]));
+  });
+
+  it("shows a log's history in recording order when it all happened on one day (P07 AC1)", async () => {
+    as("student");
+    const day = "2027-02-18";
+    vi.spyOn(modules.p07, "record").mockResolvedValue(record({
+      logs: [{
+        log_id: "LOG-01", week: 3, date: day, goal_id: "G1", status: "acknowledged", period: "P1",
+        versions: [{ v: 1, seq: 1, at: day, text: "First version of the entry.", evidence: [] }, { v: 2, seq: 3, at: day, text: "Revised entry.", evidence: [] }],
+        feedback: [{ seq: 2, at: day, by: "R. Khan", type: "request", text: "Say who uses it." }, { seq: 4, at: day, by: "R. Khan", type: "note", text: "Acknowledged." }],
+      }],
+    }));
+    renderApp("/placement");
+    await userEvent.click(await screen.findByRole("tab", { name: /Logbook/ }));
+    const titles = (await screen.findAllByText(/^(Version \d|R\. Khan: .*)$/)).map((el) => el.textContent);
+    expect(titles).toEqual(["Version 1", "R. Khan: asked for more detail", "Version 2", "R. Khan: note"]);
+  });
+
+  it("names the period on the final review and keeps plain level words", async () => {
+    as("advisor");
+    vi.spyOn(modules.p07, "record").mockResolvedValue(record({
+      final: { employer: null, advisor: { by: "Advisor One", at: "2027-06-02", outcomes: { LO1: "achieved", LO3: "none" }, summary: "Strong period.", next_goal: "Own one analysis" } },
+    }));
+    renderApp("/placement");
+    await userEvent.click(await screen.findByRole("tab", { name: "Final review" }));
+    expect(screen.getByText(/For Period 1 \(1 Feb 2027 – 31 May 2027\)/)).toBeInTheDocument();
+    expect(screen.getByText("LO3: Not yet evidenced")).toBeInTheDocument();
+  });
+
+  it("says when the record fails to load and offers Try again", async () => {
+    as("student");
+    vi.spyOn(modules.p07, "record").mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(record());
+    renderApp("/placement");
+    expect(await screen.findByText("Couldn't load the placement record: offline")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText(/Aviation Analytics Intern · Emirates Group/)).toBeInTheDocument();
+  });
+});

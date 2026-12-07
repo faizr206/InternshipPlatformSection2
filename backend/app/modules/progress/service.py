@@ -8,8 +8,10 @@ generalised to any student with a confirmed placement. Rules kept:
 - the learning agreement has exactly three goals, each mapped to at least one outcome; student, supervisor
   and advisor sign it (advisor only once assigned) and it locks when all three have;
 - log entries need at least eight words; a supervisor acknowledges or requests detail (at least four words);
-  a revision must change the text, and every version and feedback item is kept (P07 AC1);
-- an outcome judgement above "none" must cite evidence; missing evidence stays visible (P07 AC2);
+  a revision must change the text, and every version and feedback item is kept, numbered in recording order
+  (`seq`) so same-day history reads in the order it happened (P07 AC1);
+- an outcome judgement above "none" must cite evidence; missing evidence stays visible (P07 AC2); the evidence must
+  be usable for this period: dated inside it and not after the demo date, or reviewed P06 evidence (legacy app.js);
 - support actions have an owner and a due date; overdue uses the demo date; closing needs closure evidence (AC3);
 - employer feedback (>= 10 words) is kept apart from the advisor's final review; an outcome can be marked
   achieved only with evidence from this period or reviewed P06 evidence; later-period evidence never counts (AC4).
@@ -140,7 +142,7 @@ def save_agreement(conn, placement_id: str, data: dict) -> dict:
     return data
 
 
-def add_goal(conn, placement_id: str, text: str, outcomes: list[str]) -> dict:
+def add_goal(conn, placement_id: str, text: str, outcomes: list[str], by: str = "Student") -> dict:
     load_placement(conn, placement_id)
     data = agreement(conn, placement_id)
     if data["status"] == "agreed":
@@ -154,21 +156,26 @@ def add_goal(conn, placement_id: str, text: str, outcomes: list[str]) -> dict:
     if not outcomes or unknown:
         raise HTTPException(422, "Map the goal to at least one learning outcome "
                                  f"({', '.join(outcome_ids())}).")
-    data["goals"].append({"goal_id": f"G{len(data['goals']) + 1}", "text": text, "outcomes": list(dict.fromkeys(outcomes))})
+    goal_id = f"G{len(data['goals']) + 1}"
+    data["goals"].append({"goal_id": goal_id, "text": text, "outcomes": list(dict.fromkeys(outcomes))})
     data["signoffs"] = {k: None for k in SIGNERS}  # changing the goals resets earlier sign-offs
+    log_event(conn, "P07", "student", by, "goal_added", f"{by} added learning goal {goal_id}: {text}", placement_id)
     return save_agreement(conn, placement_id, data)
 
 
-def remove_goal(conn, placement_id: str, goal_id: str) -> dict:
+def remove_goal(conn, placement_id: str, goal_id: str, by: str = "Student") -> dict:
     data = agreement(conn, placement_id)
     if data["status"] == "agreed":
         raise HTTPException(409, "The learning agreement is agreed and locked.")
     if not any(g["goal_id"] == goal_id for g in data["goals"]):
         raise HTTPException(404, f"Goal {goal_id} not found")
+    removed = next(g for g in data["goals"] if g["goal_id"] == goal_id)
     data["goals"] = [g for g in data["goals"] if g["goal_id"] != goal_id]
     for i, g in enumerate(data["goals"], start=1):
         g["goal_id"] = f"G{i}"
     data["signoffs"] = {k: None for k in SIGNERS}
+    log_event(conn, "P07", "student", by, "goal_removed", f"{by} removed learning goal {goal_id}: {removed['text']}",
+              placement_id)
     return save_agreement(conn, placement_id, data)
 
 
@@ -216,6 +223,12 @@ def in_period(item: dict, placement: dict) -> bool:
     return placement["period_start"] <= item["date"] <= placement["period_end"]
 
 
+def usable(item: dict, placement: dict, on: str) -> bool:
+    """Can support a Period 1 judgement: dated inside the period and not after the demo date, or reviewed P06
+    evidence (the agreed exception). Later-period evidence never counts."""
+    return item["source"] == "P06" or (in_period(item, placement) and item["date"] <= on)
+
+
 # --- Logbook ---
 def log_dict(row) -> dict:
     return {"log_id": row["log_id"], "placement_id": row["placement_id"], **json.loads(row["data"])}
@@ -226,6 +239,11 @@ def load_log(conn, log_id: str) -> dict:
     if not row:
         raise HTTPException(404, f"Log entry {log_id} not found")
     return log_dict(row)
+
+
+def next_seq(log: dict) -> int:
+    """Versions and feedback are only ever appended, so their count gives the recording order."""
+    return len(log["versions"]) + len(log["feedback"]) + 1
 
 
 def save_log(conn, log: dict) -> dict:
@@ -254,7 +272,7 @@ def add_log(conn, placement_id: str, text: str, goal_id: str | None, evidence_id
     log_id = next_id(conn, "LOG", ["SELECT log_id FROM p07_logs"], 2)
     log = {"log_id": log_id, "placement_id": placement_id, "week": week_of(placement, on), "date": on,
            "goal_id": goal_id, "status": "submitted", "period": "P1" if on <= placement["period_end"] else "P2",
-           "versions": [{"v": 1, "at": on, "text": text.strip(), "evidence": refs}], "feedback": []}
+           "versions": [{"v": 1, "seq": 1, "at": on, "text": text.strip(), "evidence": refs}], "feedback": []}
     save_log(conn, log)
     log_event(conn, "P07", "student", student_name, "log_submitted", f"{student_name} submitted log entry {log_id}", log_id)
     return log
@@ -270,7 +288,7 @@ def revise_log(conn, log_id: str, text: str, student_name: str) -> dict:
         raise HTTPException(422, "Change the entry to respond to the feedback.")
     if words(text) < 8:
         raise HTTPException(422, "Write at least eight words about what you did and learned.")
-    log["versions"].append({"v": len(log["versions"]) + 1, "at": today(conn), "text": text.strip(),
+    log["versions"].append({"v": len(log["versions"]) + 1, "seq": next_seq(log), "at": today(conn), "text": text.strip(),
                             "evidence": list(last["evidence"])})
     log["status"] = "revised"
     log_event(conn, "P07", "student", student_name, "log_revised", f"{student_name} revised {log_id}", log_id)
@@ -282,7 +300,7 @@ def acknowledge_log(conn, log_id: str, by: str) -> dict:
     if log["status"] not in ("submitted", "revised"):
         raise HTTPException(409, f"{log_id} is not waiting for the supervisor (status: {log['status']}).")
     log["status"] = "acknowledged"
-    log["feedback"].append({"at": today(conn), "by": by, "type": "note", "text": "Acknowledged."})
+    log["feedback"].append({"seq": next_seq(log), "at": today(conn), "by": by, "type": "note", "text": "Acknowledged."})
     log_event(conn, "P07", "supervisor", by, "log_acknowledged", f"{by} acknowledged {log_id}", log_id)
     return save_log(conn, log)
 
@@ -294,7 +312,7 @@ def request_detail(conn, log_id: str, text: str, by: str) -> dict:
     if words(text) < 4:
         raise HTTPException(422, "Say specifically what to add (at least four words).")
     log["status"] = "feedback"
-    log["feedback"].append({"at": today(conn), "by": by, "type": "request", "text": text.strip()})
+    log["feedback"].append({"seq": next_seq(log), "at": today(conn), "by": by, "type": "request", "text": text.strip()})
     log_event(conn, "P07", "supervisor", by, "log_feedback_requested", f"{by} requested more detail on {log_id}", log_id)
     return save_log(conn, log)
 
@@ -333,11 +351,18 @@ def judge(conn, placement_id: str, outcome_id: str, level: str, evidence_ids: li
     if level != "none" and not evidence_ids:
         raise HTTPException(422, "Link at least one piece of evidence, or keep the outcome as not yet evidenced. "
                                  "Completing a host milestone alone does not demonstrate an academic outcome.")
-    known = {e["evidence_id"] for e in evidence(conn, placement)}
-    unknown = [e for e in evidence_ids if e not in known]
+    items = {e["evidence_id"]: e for e in evidence(conn, placement)}
+    unknown = [e for e in evidence_ids if e not in items]
     if unknown:
         raise HTTPException(422, f"Unknown evidence: {', '.join(unknown)}.")
-    data = {"level": level, "evidence": evidence_ids, "by": by, "at": today(conn)}
+    on = today(conn)
+    outside = [e for e in evidence_ids if not usable(items[e], placement, on)]
+    if outside:
+        raise HTTPException(422, {"message": "Use evidence from this period for a Period 1 judgement.", "errors": {
+            "evidence_ids": f"{', '.join(outside)} cannot support a Period 1 judgement: use evidence dated "
+                            f"{placement['period_start']} to {placement['period_end']} (and not after {on}), "
+                            "or reviewed P06 evidence."}})
+    data = {"level": level, "evidence": evidence_ids, "by": by, "at": on}
     conn.execute("INSERT OR REPLACE INTO p07_judgements (placement_id, outcome_id, data) VALUES (?,?,?)",
                  (placement_id, outcome_id, json.dumps(data)))
     log_event(conn, "P07", "advisor", by, "judgement_recorded", f"{by} recorded {outcome_id}: {level}", placement_id)
@@ -467,7 +492,8 @@ def record(conn, student_id: str, viewer_role: str = "student") -> dict:
                                                         "ORDER BY action_id", (pid,))]
     items = evidence(conn, placement)
     return {**base, "placement": shown, "period": period(placement), "agreement": agreement(conn, pid),
-            "logs": logs, "evidence": [{**e, "in_period": in_period(e, placement)} for e in items],
+            "logs": logs, "evidence": [{**e, "in_period": in_period(e, placement), "usable": usable(e, placement, on)}
+                                       for e in items],
             "judgements": judgements(conn, placement),
             "milestones": [dict(r) | {"done": bool(r["done"])} for r in conn.execute(
                 "SELECT * FROM p07_milestones WHERE placement_id = ? ORDER BY milestone_id", (pid,))],
