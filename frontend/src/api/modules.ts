@@ -138,7 +138,8 @@ export interface Module { module_id: string; skill_id: string; status: "full" | 
 export interface ChainStep { key: string; label: string; detail: string; reached: boolean; current: boolean; blocked: boolean }
 export interface PrepGap { gap_id: string; student_id: string; skill_id: string; skill_name: string; module_id: string; module_title: string; module_status: string; source: string; reason: string; opportunity_id: string | null; status: "open" | "closed"; created_at: string; skill_status: string; skill_status_label: string; chain: ChainStep[]; display_name?: string }
 export interface Submission { evidence_id: string; student_id: string; skill_id: string; module_id: string; status: string; status_label: string; versions: { v: number; at: string; explanation: string; board: Board }[]; reviews: { at: string; by: string; decision: string; comment: string; checklist: boolean[] }[]; display_name?: string; module?: Module }
-export interface Board { items: { key: string; summary: string; assignee: string; status: "todo" | "inprogress" | "done" }[]; log: { key: string; from: string; to: string; reason: string; at: string }[]; people?: string[] }
+/** log: every status move with its reason; owner is who owned the item at the time (older moves lack it). */
+export interface Board { items: { key: string; summary: string; assignee: string; status: "todo" | "inprogress" | "done" }[]; log: { key: string; from: string; to: string; reason: string; at: string; owner?: string }[]; people?: string[] }
 export interface Plan { student_id: string; display_name: string; today: string; gaps: PrepGap[]; next_step: { kind: string; text: string; module_id?: string }; resources: Record<string, string>; submissions: Submission[] }
 export const p06 = {
   modules: () => request<Module[]>("/api/p06/modules"),
@@ -146,6 +147,8 @@ export const p06 = {
   board: (sid: string) => request<Board>(`/api/p06/students/${sid}/board`),
   gaps: () => request<PrepGap[]>("/api/p06/gaps"),
   queue: () => request<Submission[]>("/api/p06/review-queue"),
+  /** Every submission (or one status) with versions, board moves and reviews. */
+  submissions: (status = "") => request<Submission[]>("/api/p06/submissions", { query: { status: status || undefined } }),
   addGap: (sid: string, skill_id: string, reason: string, opportunity_id?: string) => post(`/api/p06/students/${sid}/gaps`, act("coordinator", { skill_id, reason, opportunity_id })),
   completeResource: (sid: string, mid: string) => post(`/api/p06/students/${sid}/resources/${mid}/complete`, act("student")),
   addItem: (sid: string, summary: string) => post<Board>(`/api/p06/students/${sid}/board/items`, act("student", { summary })),

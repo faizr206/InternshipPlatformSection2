@@ -195,12 +195,14 @@ cases, how a result is challenged, and limitations.
 | Module (`seed/p06/catalogue.json`) | module_id (`MOD-JIRA-101` full; `MOD-SQL-101`, `MOD-VIZ-101` outline), skill_id, status, title, outcome, minutes, resource {title, minutes, parts}, task, checklist[] |
 | Gap (`prep_gaps`) | gap_id, student_id, skill_id, opportunity_id/version, recommendation_id, profile_version, source `P05`/`manual`, reason, created_at (demo date), created_by, status `open`/`closed` |
 | Resource completion (`prep_resources`) | student_id, module_id, completed_at. Recorded as activity only; never demonstrates a skill |
-| Practice board (`prep_boards`) | items {key `OPS-104`…, summary ≥ 8 characters, assignee, status `todo`/`inprogress`/`done`}; log {key, from, to, reason ≥ 3 words, at} |
-| Submission (`prep_submissions`) | evidence_id `EV-0001`, student_id, skill_id, module_id, status `submitted`/`revision`/`not_yet`/`demonstrated`, versions {v, at, explanation ≥ 25 words, board snapshot}, reviews {at, by, decision, comment, checklist[bool]} |
+| Practice board (`prep_boards`) | items {key `OPS-104`…, summary ≥ 8 characters, assignee, status `todo`/`inprogress`/`done`}; log {key, from, to, reason ≥ 3 words, at, owner (the item's owner at the time of the move; older moves lack it)} |
+| Submission (`prep_submissions`) | evidence_id `EV-0001`, student_id, skill_id, module_id, status `submitted`/`revision`/`not_yet`/`demonstrated`, versions {v, at, explanation ≥ 25 words, board snapshot}, reviews {at, by, decision, comment, checklist[bool]}. Versions and reviews alternate: review *n* answers version *n* |
+| Submission list (`GET /api/p06/submissions?status=`) | every submission (or one status) with status_label, display_name and module: decided submissions stay findable with their whole history. `/review-queue` is the same list for `submitted` |
 
 **Rules:**
 - One open gap per student and skill.
-- A board item needs an owner before it moves.
+- A board item needs an owner before it moves. Adding, assigning and moving an item are logged
+  (`board_item_added`, `board_item_assigned`, `board_item_moved`; ref = student_id).
 - `demonstrated` requires every checklist item; `revision` and `not_yet` require a comment.
 - A demonstrated skill closes the gap.
 
@@ -276,7 +278,7 @@ Full, typed list: http://127.0.0.1:8000/docs (FastAPI OpenAPI).
 | P02/P03 | `GET/POST /api/submissions`, `POST /api/submissions/{id}/resubmit`, `POST …/revise`, `GET …/versions`, `POST …/decision`, `GET /api/review-queue`, `GET /api/review/checklist`, `POST /api/opportunities/{id}/publish`, `POST …/close`, `GET …/decisions` |
 | P04 | `GET /api/opportunities`, `POST /api/applications`, `POST /api/applications/draft`, `PUT/POST /api/applications/{id}[/submit]`, `POST …/decisions`, `POST …/interview[/complete]`, `POST …/offer-response`, `POST …/withdraw`, `POST …/confirm-placement`, `GET /api/applications`, `GET /api/students/{id}/applications`, `GET /api/placements` |
 | P05 | `POST/GET /api/students/{id}/recommendations`, `GET …/recommendation-runs`, `POST /api/recommendations/{id}/gaps/{skill}/handoff`, `POST …/flags`, `GET /api/corrections`, `POST /api/corrections/{id}/record|accept`, `POST /api/ai/statement-draft`, `GET /api/p05/evaluation` |
-| P06 | `/api/p06/modules`, `/students/{id}/plan`, `/students/{id}/gaps`, `/resources/{module}/complete`, `/board[/items…]`, `/submissions`, `/review-queue`, `/submissions/{ev}/review`, `/students/{id}/readiness`, `/gaps` |
+| P06 | `/api/p06/modules`, `/students/{id}/plan`, `/students/{id}/gaps`, `/resources/{module}/complete`, `/board[/items…]`, `/submissions`, `/review-queue`, `GET /api/p06/submissions[?status=]` (all students, for reviewers), `/submissions/{ev}/review`, `/students/{id}/readiness`, `/gaps` |
 | P07 | `/api/p07/students/{id}`, `/placements[/import]`, `/placements/{id}/advisor`, `/agreement/goals[/{g}/remove]`, `/agreement/sign`, `/logs`, `/logs/{id}/revise|acknowledge|request-detail`, `/milestones`, `/judgements/{lo}`, `/actions`, `/actions/{id}/close`, `/employer-feedback`, `/final-review` |
 | Assistant | `/api/assistant/ask`, `/status`, `/faq`, `/questions[/{id}/reply|dismiss]`, `/entries[/{id}/approve|discard]` |
 | Shared | `/api/home/journey/{id}`, `/api/home/todos`, `/api/home/counts`, `/api/events`, `/api/handoffs`, `/api/people`, `/api/demo/settings`, `/api/demo/today`, `/api/demo/reset` |

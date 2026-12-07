@@ -5,13 +5,14 @@ shared database and generalised from Layla (COOP-B001) to any student. Rules kep
 - one open gap per student and skill; only skills with a P06 module can be prepared (Jira full; SQL, VIZ outline);
 - finishing the resource never marks the skill demonstrated (P06 AC2);
 - board items need a specific summary (>= 8 characters) and an owner before they move;
-  every status move needs a reason of at least three words (P06 AC3);
+  every status move needs a reason of at least three words and is logged with its owner (P06 AC3);
 - evidence needs an explanation of at least 25 words; every submission is a new version (snapshot of the board);
 - the reviewer records demonstrated only when every checklist item is met; revision and not_yet need a comment;
 - every review outcome is sent to P01 (demonstrated -> reviewed skill evidence; P06 AC4) and a demonstrated
   skill closes the open gap and sends a readiness summary to P07.
 """
 import json
+from datetime import date
 from functools import lru_cache
 from pathlib import Path
 
@@ -24,8 +25,9 @@ CATALOGUE_FILE = Path(db.__file__).parent / "seed" / "p06" / "catalogue.json"
 BOARD_STATUSES = ("todo", "inprogress", "done")
 # Field names and outcome values as asked by P01 (10 Nov): P01 shows "reviewed" only for demonstrated.
 P01_OUTCOME = {"demonstrated": "demonstrated", "revision": "needs_more_evidence", "not_yet": "not_demonstrated"}
+# "none" (nothing submitted) and "not_yet" (the reviewer's decision) are different states, so they read differently.
 SKILL_STATUS = {
-    "none": "Not yet demonstrated", "submitted": "Awaiting review", "revision": "Revision requested",
+    "none": "No evidence yet", "submitted": "Awaiting review", "revision": "Revision requested",
     "not_yet": "Not yet demonstrated", "demonstrated": "Demonstrated",
 }
 
@@ -45,6 +47,15 @@ def module_for_skill(skill_id: str) -> dict | None:
 
 def outcomes() -> list[dict]:
     return catalogue()["outcomes"]
+
+
+def readable_date(value: str | None) -> str:
+    """A stored ISO date ("2026-11-24") as the pages show dates ("24 Nov 2026"), for text the backend writes."""
+    try:
+        d = date.fromisoformat((value or "")[:10])
+    except ValueError:
+        return value or ""
+    return f"{d.day} {d:%b %Y}"
 
 
 def require_student(conn, student_id: str) -> dict:
@@ -132,15 +143,15 @@ def chain(conn, gap: dict) -> list[dict]:
     last = sub["reviews"][-1] if sub and sub["reviews"] else None
     steps = [
         {"key": "gap", "label": "Gap identified", "reached": True,
-         "detail": f"{'From P05 matching' if gap['source'] == 'P05' else 'Entered by coordinator'}, {gap['created_at']}"},
+         "detail": f"{'From P05 matching' if gap['source'] == 'P05' else 'Entered by coordinator'}, {readable_date(gap['created_at'])}"},
         {"key": "learn", "label": "Learn", "reached": bool(learned),
-         "detail": f"Resource complete, {learned}" if learned else
+         "detail": f"Resource complete, {readable_date(learned)}" if learned else
                    ("Short resource" if module["status"] == "full" else "Module in development")},
         {"key": "submit", "label": "Practise and submit", "reached": bool(sub) and status not in ("revision", "not_yet"),
-         "detail": f"{sub['evidence_id']} v{len(sub['versions'])}, {sub['versions'][-1]['at']}" if sub else "Practical task"},
+         "detail": f"{sub['evidence_id']} v{len(sub['versions'])}, {readable_date(sub['versions'][-1]['at'])}" if sub else "Practical task"},
         {"key": "review", "label": "Reviewer decision", "reached": status == "demonstrated",
          "detail": {"submitted": "With reviewer", "revision": "Revision requested", "not_yet": "Not yet demonstrated"}.get(
-             status, f"{last['by']}, {last['at']}" if last else "Checklist review")},
+             status, f"{last['by']}, {readable_date(last['at'])}" if last else "Checklist review")},
         {"key": "demonstrated", "label": "Demonstrated", "reached": status == "demonstrated",
          "detail": "Sent to profile (P01)" if status == "demonstrated" else "Needs reviewed evidence"},
     ]
@@ -259,10 +270,13 @@ def add_item(conn, student_id: str, summary: str) -> dict:
     summary = (summary or "").strip()
     if len(summary) < 8:
         raise HTTPException(422, "Write a specific summary of at least 8 characters.")
+    student = require_student(conn, student_id)
     data = board(conn, student_id)
     key = f"OPS-{data['next']}"
     data["next"] += 1
     data["items"].append({"key": key, "summary": summary, "assignee": "", "status": "todo", "created_by": "student"})
+    log_event(conn, "P06", "student", student["display_name"], "board_item_added",
+              f"{student['display_name']} added {key} to the practice board: {summary}", student_id)
     return save_board(conn, student_id, data)
 
 
@@ -274,6 +288,9 @@ def assign_item(conn, student_id: str, key: str, assignee: str) -> dict:
     if assignee and assignee not in allowed:
         raise HTTPException(422, f"Assign the item to someone on the team: {', '.join(sorted(allowed))}.")
     board_item(data, key)["assignee"] = assignee or ""
+    log_event(conn, "P06", "student", student["display_name"], "board_item_assigned",
+              f"{student['display_name']} made {assignee} the owner of {key}" if assignee
+              else f"{student['display_name']} removed the owner of {key}", student_id)
     return save_board(conn, student_id, data)
 
 
@@ -288,7 +305,11 @@ def move_item(conn, student_id: str, key: str, to: str, reason: str) -> dict:
         raise HTTPException(409, f"{key} is already in {to}.")
     if words(reason) < 3:
         raise HTTPException(422, "Give a reason of at least three words: what changed and what happens next.")
-    data["log"].append({"key": key, "from": item["status"], "to": to, "reason": reason.strip(), "at": today(conn)})
+    student = require_student(conn, student_id)
+    data["log"].append({"key": key, "from": item["status"], "to": to, "reason": reason.strip(), "at": today(conn),
+                        "owner": item["assignee"]})
+    log_event(conn, "P06", "student", student["display_name"], "board_item_moved",
+              f"{student['display_name']} moved {key} from {item['status']} to {to}: {reason.strip()}", student_id)
     item["status"] = to
     return save_board(conn, student_id, data)
 
@@ -380,15 +401,23 @@ def review(conn, evidence_id: str, decision: str, comment: str, checklist: list[
     return {**load_submission(conn, evidence_id), **result}
 
 
-def review_queue(conn) -> list[dict]:
-    rows = conn.execute("SELECT * FROM prep_submissions WHERE status = 'submitted' ORDER BY evidence_id").fetchall()
+def submissions(conn, status: str = "") -> list[dict]:
+    """Every submission (or those with one status) with the student's name, the module and the full history:
+    versions with board snapshots, and every review."""
+    if status and status not in SKILL_STATUS:
+        raise HTTPException(422, f"Status must be one of {', '.join(s for s in SKILL_STATUS if s != 'none')}.")
+    query = "SELECT * FROM prep_submissions" + (" WHERE status = ?" if status else "") + " ORDER BY evidence_id"
     out = []
-    for r in rows:
+    for r in conn.execute(query, (status,) if status else ()):
         sub = submission_dict(r)
         student = get_student(conn, sub["student_id"])
         out.append({**sub, "display_name": student["display_name"] if student else sub["student_id"],
                     "module": modules()[sub["module_id"]]})
     return out
+
+
+def review_queue(conn) -> list[dict]:
+    return submissions(conn, "submitted")
 
 
 def all_gaps(conn, status: str = "") -> list[dict]:

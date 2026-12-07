@@ -1,15 +1,29 @@
-import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Check, ClipboardCheck, GraduationCap, KanbanSquare, Plus } from "lucide-react";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { BookOpen, Check, ClipboardCheck, GraduationCap, KanbanSquare, Library, Plus } from "lucide-react";
 import { useState } from "react";
 import { p06, type Board, type ChainStep, type Module, type Submission } from "@/api/modules";
-import { Field, Input, InlineForm, Loading, NativeSelect, Notice, Section, StatusBadge, TextArea, Timeline, fmtDate, useAction, useSkillNames } from "@/components/kit";
-import { Badge, Button, Card, EmptyState, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
+import type { Role } from "@/api/types";
+import { ErrorNote, Field, Input, InlineForm, Loading, NativeSelect, Notice, Section, StatusBadge, TextArea, Timeline, fmtDate, statusLabel, useAction, useSkillNames } from "@/components/kit";
+import { NextStepBanner } from "@/components/NextStepBanner";
+import { Badge, Button, Card, EmptyState, Tabs, TabsContent, TabsList, TabsTrigger, type Tone } from "@/components/ui";
 import { useDemo } from "@/context/DemoContext";
 import { cn } from "@/lib/cn";
 
+/** Skill status in the backend's words (skill_status_label / status_label), never the raw value ("none"). The colours
+ * are the shared StatusBadge's (kit.tsx STATUS_TONES), so a status looks the same on every team's page. */
+const SKILL_TONES: Record<string, Tone> = { none: "neutral", submitted: "blue", revision: "warn", not_yet: "bad", demonstrated: "ok" };
+const SkillBadge = ({ status, label }: { status: string; label: string }) => <Badge tone={SKILL_TONES[status] ?? "neutral"}>{label}</Badge>;
+/** The module tab that holds the student's next step (backend preparation/service.py next_step kinds). */
+const STEP_TABS: Record<string, string> = { learn: "learn", practise: "board", revise: "submit", retry: "submit", wait: "submit" };
+/** Who acts on each next step, for the "Your move" / "Waiting for" part of the shared banner. "none" (no gaps yet) and
+ * "done" have nobody to wait for. */
+const STEP_OWNERS: Record<string, Role[]> = {
+  learn: ["student"], practise: ["student"], revise: ["student"], retry: ["student"], wait: ["reviewer"], waiting_module: ["coordinator"],
+};
+
 export default function PreparationPage() {
   const { role } = useDemo();
-  if (role === "reviewer") return <ReviewQueue />;
+  if (role === "reviewer") return <ReviewerPage />;
   if (role === "coordinator" || role === "advisor") return <StaffGaps />;
   return <StudentPlan />;
 }
@@ -37,12 +51,13 @@ function StudentPlan() {
   const modules = useQuery({ queryKey: ["p06-modules"], queryFn: p06.modules });
   const [moduleId, setModuleId] = useState<string | null>(null);
   if (!plan.data || !modules.data) return <Loading />;
-  const current = modules.data.find((m) => m.module_id === (moduleId ?? plan.data.next_step.module_id ?? "MOD-JIRA-101"))!;
+  const next = plan.data.next_step;
+  const current = modules.data.find((m) => m.module_id === (moduleId ?? next.module_id ?? "MOD-JIRA-101"))!;
+  const tab = current.module_id === next.module_id ? STEP_TABS[next.kind] ?? "learn" : "learn";
   return (
     <div className="space-y-5">
-      <Notice tone={plan.data.next_step.kind === "done" ? "ok" : plan.data.next_step.kind === "revise" ? "warn" : "blue"}>
-        <strong>Next step:</strong> {plan.data.next_step.text}
-      </Notice>
+      <NextStepBanner text={next.text} owners={STEP_OWNERS[next.kind] ?? []} done={next.kind === "done"}
+        tone={["revise", "retry"].includes(next.kind) ? "warn" : "blue"} />
       <Section icon={<GraduationCap className="h-4 w-4" />} title="Preparation plan" subtitle="Gaps arrive from P05 matching (Prepare →) or from the coordinator">
         {plan.data.gaps.length === 0 ? <p className="text-[13px] text-muted">No skill gaps yet. Use “Prepare →” on a gap in Matching.</p> : (
           <div className="space-y-4">
@@ -50,7 +65,8 @@ function StudentPlan() {
               <div key={g.gap_id} className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2 text-[13px]">
                   <strong>{g.skill_name}</strong><span className="font-mono text-[11.5px] text-muted">{g.gap_id}</span>
-                  <StatusBadge status={g.status} /><StatusBadge status={g.skill_status} />
+                  <Badge tone={g.status === "open" ? "warn" : "ok"}>{g.status === "open" ? "Gap open" : "Gap closed"}</Badge>
+                  <SkillBadge status={g.skill_status} label={g.skill_status_label} />
                   <span className="text-muted">{g.reason}</span>
                   <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setModuleId(g.module_id)}>Open {g.module_title}</Button>
                 </div>
@@ -60,18 +76,44 @@ function StudentPlan() {
           </div>
         )}
       </Section>
-      <ModulePanel module={current} resourceDone={plan.data.resources[current.module_id]} submission={plan.data.submissions.find((s) => s.module_id === current.module_id)} />
+      <ModulePanel key={current.module_id} module={current} initialTab={tab} resourceDone={plan.data.resources[current.module_id]}
+        submission={plan.data.submissions.find((s) => s.module_id === current.module_id)} />
+      <Catalogue modules={modules.data} current={current.module_id} onOpen={setModuleId} />
     </div>
   );
 }
 
-function ModulePanel({ module: m, resourceDone, submission }: { module: Module; resourceDone?: string; submission?: Submission }) {
+/** Every P06 module, ready or still an outline, so the SQL and visualisation plans are visible before a gap exists. */
+function Catalogue({ modules, current, onOpen }: { modules: Module[]; current?: string; onOpen?: (moduleId: string) => void }) {
+  const { data: names } = useSkillNames();
+  return (
+    <Section icon={<Library className="h-4 w-4" />} title={`Preparation modules (${modules.length})`} subtitle="Jira is ready to use; the outlines are still in development">
+      <ul className="divide-y divide-line">
+        {modules.map((m) => (
+          <li key={m.module_id} className="flex flex-wrap items-start gap-x-3 gap-y-1.5 py-2.5 text-[13px] first:pt-0 last:pb-0">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <strong>{m.title}</strong> <span className="text-muted">{names?.[m.skill_id] ?? m.skill_id}</span>
+                {m.status === "full" ? <Badge tone="ok">Ready</Badge> : <Badge tone="neutral">Outline · in development</Badge>}
+              </div>
+              <p className="mt-0.5 text-ink/80">{m.outcome}</p>
+            </div>
+            {onOpen && (m.module_id === current ? <Badge tone="blue">Showing</Badge>
+              : <Button size="sm" variant="secondary" onClick={() => onOpen(m.module_id)}>Show {m.title}</Button>)}
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+function ModulePanel({ module: m, initialTab, resourceDone, submission }: { module: Module; initialTab: string; resourceDone?: string; submission?: Submission }) {
   const { studentId } = useDemo();
   const action = useAction();
   if (m.status !== "full")
     return <Section icon={<BookOpen className="h-4 w-4" />} title={m.title} subtitle="Outline · in development"><p className="text-[13px]">{m.outcome}</p><p className="mt-2 text-[13px] text-muted">{m.task}</p></Section>;
   return (
-    <Tabs defaultValue="learn" className="space-y-4">
+    <Tabs defaultValue={initialTab} className="space-y-4">
       <TabsList>
         <TabsTrigger value="learn">1 · Learn</TabsTrigger><TabsTrigger value="board">2 · Practise on the board</TabsTrigger><TabsTrigger value="submit">3 · Submit evidence</TabsTrigger>
       </TabsList>
@@ -137,7 +179,7 @@ function JiraBoard({ task }: { task: string }) {
       </form>
       {board.data.log.length > 0 && (
         <details className="mt-3 text-[13px]"><summary className="cursor-pointer text-muted">Move log ({board.data.log.length})</summary>
-          <ul className="mt-2 space-y-1">{board.data.log.map((l, i) => <li key={i}><span className="font-mono">{l.key}</span> {l.from} → {l.to}: {l.reason} <span className="text-muted">({fmtDate(l.at)})</span></li>)}</ul>
+          <div className="mt-2"><MoveList log={board.data.log} /></div>
         </details>
       )}
     </Section>
@@ -146,16 +188,19 @@ function JiraBoard({ task }: { task: string }) {
 
 function EvidenceForm({ module: m, submission }: { module: Module; submission?: Submission }) {
   const { studentId } = useDemo();
-  const [text, setText] = useState("");
+  const canSubmit = !submission || ["revision", "not_yet"].includes(submission.status);
+  // A revision starts from the last version, so the student changes what the reviewer asked about.
+  const [text, setText] = useState(() => (submission && canSubmit ? submission.versions.at(-1)!.explanation : ""));
   const action = useAction();
   const words = text.trim().split(/\s+/).filter(Boolean).length;
-  const canSubmit = !submission || ["revision", "not_yet"].includes(submission.status);
+  const lastReview = submission?.reviews.at(-1);
   return (
     <div className="grid gap-5 lg:grid-cols-2">
       <Section icon={<ClipboardCheck className="h-4 w-4" />} title="What the reviewer checks" subtitle={m.module_id}>
         <ul className="space-y-1.5 text-[13px]">{m.checklist.map((c) => <li key={c} className="flex gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-ok" aria-hidden />{c}</li>)}</ul>
         {canSubmit ? (
           <div className="mt-4 space-y-2">
+            {submission && lastReview && <Notice tone="warn"><strong>{lastReview.by}:</strong> {lastReview.comment} Your last version is filled in below: change it to answer this.</Notice>}
             <Field label="Explain your board" hint={`${words} of at least 25 words. A snapshot of your board is attached.`}><TextArea rows={5} value={text} onChange={(e) => setText(e.target.value)} /></Field>
             <Button variant="primary" size="sm" disabled={action.pending} onClick={() => action.run(() => p06.submit(studentId, m.module_id, text), "Sent for review", () => setText(""))}>
               {submission ? `Submit version ${submission.versions.length + 1}` : "Submit for review"}
@@ -171,20 +216,99 @@ function EvidenceForm({ module: m, submission }: { module: Module; submission?: 
 }
 
 function SubmissionHistory({ s }: { s: Submission }) {
-  const items = [
-    ...s.versions.map((v) => ({ at: v.at, title: `Version ${v.v} submitted`, body: v.explanation, tone: undefined })),
-    ...s.reviews.map((r) => ({ at: r.at, title: `${r.by}: ${r.decision.replace("_", " ")}`, body: `${r.comment} (${r.checklist.filter(Boolean).length}/${r.checklist.length} criteria)`, tone: r.decision === "demonstrated" ? "ok" as const : "warn" as const })),
-  ].sort((a, b) => a.at.localeCompare(b.at));
+  // Versions and reviews alternate (a review needs a submitted version, a new version needs a decision), so pair
+  // them by position: a same-day history keeps the order it happened in.
+  const items = s.versions.flatMap((v, i) => {
+    const r = s.reviews[i];
+    return [
+      { at: v.at, title: `Version ${v.v} submitted`, body: v.explanation, tone: undefined },
+      ...(r ? [{ at: r.at, title: `${r.by}: ${statusLabel(r.decision).toLowerCase()}`, body: `${r.comment} (${r.checklist.filter(Boolean).length}/${r.checklist.length} criteria)`, tone: SKILL_TONES[r.decision] }] : []),
+    ];
+  });
   return <Timeline items={items.map((i) => ({ title: i.title, meta: fmtDate(i.at), body: i.body, tone: i.tone }))} />;
 }
 
-function ReviewQueue() {
+/** Each status move on the practice board: from → to, who owned the item, the reason and the date (P06 AC3). */
+function MoveList({ log }: { log: Board["log"] }) {
+  if (log.length === 0) return <p className="text-[13px] text-muted">No status moves yet.</p>;
+  return (
+    <ol className="space-y-1 text-[13px]">
+      {log.map((l, i) => (
+        <li key={i}>
+          <span className="font-mono text-[11.5px]">{l.key}</span> {statusLabel(l.from)} → {statusLabel(l.to)}{l.owner && <span className="text-muted"> · owner {l.owner}</span>}
+          <span className="block text-ink/85">“{l.reason}” <span className="text-muted">({fmtDate(l.at)})</span></span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function ReviewerPage() {
   const q = useQuery({ queryKey: ["p06-queue"], queryFn: p06.queue });
+  return (
+    <Tabs defaultValue="waiting" className="space-y-4">
+      <TabsList className="flex-wrap">
+        <TabsTrigger value="waiting">Waiting for review{q.data ? ` (${q.data.length})` : ""}</TabsTrigger>
+        <TabsTrigger value="all">All submissions</TabsTrigger>
+      </TabsList>
+      <TabsContent value="waiting"><ReviewQueue q={q} /></TabsContent>
+      <TabsContent value="all"><AllSubmissions /></TabsContent>
+    </Tabs>
+  );
+}
+
+function ReviewQueue({ q }: { q: UseQueryResult<Submission[]> }) {
+  if (q.isError) return <ErrorNote error={`Couldn't load the review queue: ${q.error instanceof Error ? q.error.message : String(q.error)}`} />;
   if (!q.data) return <Loading />;
-  if (!q.data.length) return <Card><EmptyState icon={<ClipboardCheck className="h-6 w-6" />} title="No evidence waiting for review" /></Card>;
+  if (!q.data.length) return <Card><EmptyState icon={<ClipboardCheck className="h-6 w-6" />} title="No evidence waiting for review">Decided submissions are under All submissions.</EmptyState></Card>;
   return <div className="space-y-4">{q.data.map((s) => <ReviewCard key={s.evidence_id} s={s} />)}</div>;
 }
 
+/** Decided submissions stay findable, with every version, board move and review (P06 AC4). */
+function AllSubmissions() {
+  const q = useQuery({ queryKey: ["p06-submissions"], queryFn: () => p06.submissions() });
+  if (q.isError) return <ErrorNote error={`Couldn't load the submissions: ${q.error instanceof Error ? q.error.message : String(q.error)}`} />;
+  if (!q.data) return <Loading />;
+  if (!q.data.length) return <Card><EmptyState icon={<ClipboardCheck className="h-6 w-6" />} title="No submissions yet" /></Card>;
+  return (
+    <div className="space-y-4">
+      {q.data.map((s) => {
+        const latest = s.versions.at(-1)!;
+        return (
+          <Card key={s.evidence_id} className="p-4">
+            <SubmissionHeading s={s} meta={`${s.versions.length} version${s.versions.length === 1 ? "" : "s"}`} />
+            <div className="mt-3 grid gap-4 text-[13px] lg:grid-cols-2">
+              <div><div className={SUBHEAD}>History</div><SubmissionHistory s={s} /></div>
+              <div><div className={SUBHEAD}>Board moves in version {latest.v}</div><MoveList log={latest.board.log} /></div>
+            </div>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
+const SUBHEAD = "mb-1.5 text-[11.5px] font-semibold tracking-wide text-muted uppercase";
+
+/** The top of a submission card, laid out like the Applications and Opportunities cards: the module as the title with
+ * the evidence ID small beside it, the student first in the line below, and the status on the right. */
+function SubmissionHeading({ s, meta }: { s: Submission; meta: string }) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="text-[15px] font-semibold">{s.module?.title ?? s.module_id}</h3>
+          <span className="font-mono text-[11.5px] text-muted">{s.evidence_id}</span>
+        </div>
+        <p className="text-[13px] text-muted"><strong className="text-ink">{s.display_name ?? s.student_id}</strong> · {meta}</p>
+      </div>
+      <SkillBadge status={s.status} label={s.status_label} />
+    </div>
+  );
+}
+
+/** A submission waiting for review. As in the P03 listing queue, the work comes first and the decision form sits in
+ * the card's footer. */
 function ReviewCard({ s }: { s: Submission }) {
   const m = s.module!;
   const [checks, setChecks] = useState<boolean[]>(m.checklist.map(() => false));
@@ -194,41 +318,46 @@ function ReviewCard({ s }: { s: Submission }) {
   const decide = (d: string) => action.run(() => p06.review(s.evidence_id, d, checks, comment),
     d === "demonstrated" ? "Demonstrated: the profile gets reviewed evidence and matching reruns" : d === "revision" ? "Revision requested" : "Recorded as not yet demonstrated");
   return (
-    <Section title={`${s.evidence_id} · ${s.display_name}`} subtitle={`${m.title} · version ${latest.v} · ${fmtDate(latest.at)}`}>
-      <div className="grid gap-4 lg:grid-cols-2">
-        <div className="space-y-3 text-[13px]">
-          <p className="rounded-ctl bg-bg p-3">{latest.explanation}</p>
-          <div>
-            <div className="mb-1 text-[11.5px] font-semibold tracking-wide text-muted uppercase">Board snapshot</div>
-            <ul className="space-y-0.5">{latest.board.items.map((i) => <li key={i.key}><span className="font-mono text-[11.5px]">{i.key}</span> {i.summary} · <em>{i.assignee || "no owner"}</em> · {i.status}</li>)}</ul>
-            <p className="mt-1 text-muted">{latest.board.log.length} status change(s) with reasons</p>
-          </div>
-          {s.reviews.length > 0 && <SubmissionHistory s={s} />}
+    <Card className="p-4">
+      <SubmissionHeading s={s} meta={`version ${latest.v} · submitted ${fmtDate(latest.at)}`} />
+      <p className="mt-2 rounded-ctl bg-bg px-3 py-2 text-[13px] text-ink/85">{latest.explanation}</p>
+      <div className="mt-3 grid gap-4 text-[13px] lg:grid-cols-2">
+        <div>
+          <div className={SUBHEAD}>Board snapshot</div>
+          <ul className="space-y-0.5">{latest.board.items.map((i) => <li key={i.key}><span className="font-mono text-[11.5px]">{i.key}</span> {i.summary} · <em>{i.assignee || "no owner"}</em> · {statusLabel(i.status)}</li>)}</ul>
         </div>
-        <div className="space-y-3">
-          <fieldset className="space-y-1.5">
-            <legend className="mb-1 text-[12.5px] font-semibold">Checklist (all must be met to record demonstrated)</legend>
+        <div>
+          <div className={SUBHEAD}>Status moves ({latest.board.log.length})</div>
+          <MoveList log={latest.board.log} />
+        </div>
+      </div>
+      {s.reviews.length > 0 && <div className="mt-3 text-[13px]"><div className={SUBHEAD}>Earlier versions and reviews</div><SubmissionHistory s={s} /></div>}
+      <div className="mt-3 space-y-3 border-t border-line pt-3">
+        <fieldset>
+          <legend className="mb-1 text-[12.5px] font-semibold">Checklist <span className="font-normal text-muted">(all must be met to record demonstrated)</span></legend>
+          <div className="grid gap-1 sm:grid-cols-2">
             {m.checklist.map((c, i) => (
               <label key={c} className="flex items-start gap-2 text-[13px]">
                 <input type="checkbox" className="mt-1" checked={checks[i]} onChange={() => setChecks(checks.map((x, j) => (j === i ? !x : x)))} />{c}
               </label>
             ))}
-          </fieldset>
-          <Field label="Comment (required for a revision or not yet)"><TextArea value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="primary" size="sm" disabled={action.pending} onClick={() => decide("demonstrated")}>Demonstrated</Button>
-            <Button size="sm" disabled={action.pending} onClick={() => decide("revision")}>Request revision</Button>
-            <Button size="sm" disabled={action.pending} onClick={() => decide("not_yet")}>Not yet</Button>
           </div>
+        </fieldset>
+        <Field label="Comment (required for a revision or not yet)"><TextArea value={comment} onChange={(e) => setComment(e.target.value)} /></Field>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" size="sm" disabled={action.pending} onClick={() => decide("demonstrated")}>Demonstrated</Button>
+          <Button size="sm" disabled={action.pending} onClick={() => decide("revision")}>Request revision</Button>
+          <Button size="sm" disabled={action.pending} onClick={() => decide("not_yet")} className="text-bad">Not yet</Button>
         </div>
       </div>
-    </Section>
+    </Card>
   );
 }
 
 function StaffGaps() {
   const { role, studentId } = useDemo();
   const gaps = useQuery({ queryKey: ["p06-gaps"], queryFn: () => p06.gaps() });
+  const modules = useQuery({ queryKey: ["p06-modules"], queryFn: p06.modules });
   const { data: names } = useSkillNames();
   const action = useAction();
   const [skill, setSkill] = useState("SK-VIZ");
@@ -253,6 +382,7 @@ function StaffGaps() {
           </table></div>
         )}
       </Section>
+      {modules.data && <Catalogue modules={modules.data} />}
     </div>
   );
 }
