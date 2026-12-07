@@ -163,8 +163,9 @@ All 19 stories were checked against their acceptance criteria in the combined ap
   - ⬜ **D-02 FAQ handoff:** the backlog says P01–P03 sent 9 answers with a Source column on 24 Nov. That file is
     not in any repo (waypoint's `faq_partner.js` is still empty), so the assistant uses the 8 older answers from
     `legacy/p01-p03-ipp/data/faq.txt`. Get the file and add it to `backend/app/seed/assistant/faq.json`.
-  - Small wording differences from the acceptance criteria: listings show "Pending review" (not "Submitted"),
-    and the assistant's unknown answer is not the exact "I don't know yet" phrase.
+  - Small wording differences from the acceptance criteria: listings show "Pending review" (not "Submitted").
+    The assistant's hand-over is deliberately warm instead of the exact "I don't know yet" phrase (Team P6/P7
+    decision, Sprint 4: see below). Rayan (P6/P7 PO) updates P6-01's wording in the backlog.
 - **The spreadsheet itself is out of date:** its "In combined app" column still says "screen planned" for rows that
   now have screens.
 
@@ -181,6 +182,21 @@ All 19 stories were checked against their acceptance criteria in the combined ap
     filters, and an "Apply on <provider>" link. These are discovery only: they are never matched, applied to here or
     placed.
   - `LIVE_JOBS=off` keeps tests and CI offline.
+
+### Team P6/P7, Sprint 4 (6 Dec)
+- ✅ **Assistant key and limits:**
+  - The school's OpenRouter key is read on the server only, from a secrets file outside the repo
+    (`~/.config/coop-platform/secrets.env`).
+  - Model calls are capped per visitor and per day; `ASSISTANT_LLM=off` switches the model off.
+  - `/api/assistant/status` reports usage and never the key.
+- ✅ **Assistant answer rule (hybrid, leaning flexible):**
+  - An approved entry that fits is the answer, with its source and the approved text.
+  - Otherwise the model may give labelled general guidance.
+  - Policy topics no approved entry covers always go to the coordinator.
+  - Students see the coordinator's replies under "Your questions".
+  - Fixed: an approved pay answer is now used. Before, policy topics were always handed over, even when an
+    approved entry covered them.
+  - Fixed: two students asking the same question each get the reply.
 
 ## Definition of done (every task)
 

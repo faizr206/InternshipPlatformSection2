@@ -1,32 +1,45 @@
 import { useQuery } from "@tanstack/react-query";
-import { BookOpen, Bot, Inbox } from "lucide-react";
+import { BookOpen, Bot, Inbox, MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { assistant } from "@/api/modules";
-import { Field, Input, InlineForm, Loading, Notice, Section, StatusBadge, TextArea, fmtDate, useAction } from "@/components/kit";
+import { ErrorNote, Field, Input, InlineForm, Loading, Notice, Section, StatusBadge, TextArea, fmtDate, useAction } from "@/components/kit";
 import { Badge, Button, Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui";
+import { QuestionList, useMyQuestions } from "@/components/layout/AssistantDrawer";
 import { useUI } from "@/components/layout/UIContext";
 import { useDemo } from "@/context/DemoContext";
 
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 export default function AssistantPage() {
-  const { role } = useDemo();
-  const status = useQuery({ queryKey: ["assistant-status"], queryFn: assistant.status });
+  const { role, studentId } = useDemo();
   const faq = useQuery({ queryKey: ["assistant-faq"], queryFn: assistant.faq });
+  const isStudent = role === "student";
+  const mine = useMyQuestions(studentId, isStudent);
   const { openAssistant } = useUI();
   return (
     <Tabs defaultValue={role === "coordinator" ? "queue" : "faq"} className="space-y-4">
       <TabsList>
         {role === "coordinator" && <TabsTrigger value="queue">Coordinator queue</TabsTrigger>}
         <TabsTrigger value="faq">Approved answers ({faq.data?.length ?? "…"})</TabsTrigger>
+        {isStudent && <TabsTrigger value="mine">Your questions ({mine.data?.length ?? "…"})</TabsTrigger>}
       </TabsList>
-      <Notice tone="ai">
-        <Bot className="mr-1 inline h-4 w-4" aria-hidden />
-        {status.data?.note ?? "Answers come only from approved entries."} Mode: <strong>{status.data?.mode ?? "…"}</strong>
-        {status.data?.model && <> ({status.data.model})</>}. <button className="font-semibold text-ai underline" onClick={() => openAssistant()}>Open the chat</button>
-      </Notice>
+      <StatusNotice coordinator={role === "coordinator"} />
       {role === "coordinator" && <TabsContent value="queue"><CoordinatorQueue /></TabsContent>}
+      {isStudent && (
+        <TabsContent value="mine">
+          <Section icon={<MessageSquare className="h-4 w-4" />} title="Your questions for the coordinator" subtitle="Questions the assistant passed on, and the coordinator's replies">
+            {mine.isError ? <ErrorNote error={`Couldn't load your questions: ${message(mine.error)}`} onRetry={() => mine.refetch()} />
+              : !mine.data ? <Loading />
+              : mine.data.length === 0 ? <p className="text-[13px] text-muted">None yet. When the assistant passes a question on, it appears here with the reply.</p>
+              : <QuestionList items={mine.data} />}
+          </Section>
+        </TabsContent>
+      )}
       <TabsContent value="faq">
         <Section icon={<BookOpen className="h-4 w-4" />} title="Approved FAQ" subtitle="Merged from Team P6/P7 and P01–P03; coordinator-approved additions appear here">
-          {!faq.data ? <Loading /> : (
+          {faq.isError ? <ErrorNote error={`Couldn't load the approved answers: ${message(faq.error)}`} onRetry={() => faq.refetch()} />
+            : !faq.data ? <Loading />
+            : faq.data.length === 0 ? <p className="text-[13px] text-muted">No approved answers yet.</p> : (
             <div className="divide-y divide-line">
               {faq.data.map((e) => (
                 <details key={e.faq_id} className="py-2.5 text-[13px]">
@@ -44,6 +57,27 @@ export default function AssistantPage() {
   );
 }
 
+/** What the assistant can do right now. The coordinator also sees today's model calls and how to switch the model on. */
+function StatusNotice({ coordinator }: { coordinator: boolean }) {
+  const status = useQuery({ queryKey: ["assistant-status"], queryFn: assistant.status });
+  const { openAssistant } = useUI();
+  if (status.isError) return <ErrorNote error={`Couldn't load the assistant status: ${message(status.error)}`} onRetry={() => status.refetch()} />;
+  const s = status.data;
+  return (
+    <Notice tone="ai">
+      <Bot className="mr-1 inline h-4 w-4" aria-hidden />
+      {s ? <>{s.note} Mode: <strong>{s.mode === "llm" ? "model + approved answers" : "approved answers only"}</strong>{s.model && <> ({s.model})</>}.</> : "Loading the assistant status…"}{" "}
+      <button className="font-semibold text-ai underline" onClick={() => openAssistant()}>Open the chat</button>
+      {coordinator && s?.mode === "llm" && (
+        <span className="mt-1 block">
+          Model calls today: <strong>{s.llm_calls_today} of {s.daily_cap}</strong> (at most {s.per_minute} per visitor per minute; past a limit the approved text is shown).
+        </span>
+      )}
+      {coordinator && s?.setup_hint && <span className="mt-1 block">{s.setup_hint}</span>}
+    </Notice>
+  );
+}
+
 function CoordinatorQueue() {
   const questions = useQuery({ queryKey: ["assistant-q"], queryFn: () => assistant.questions() });
   const pending = useQuery({ queryKey: ["assistant-pending"], queryFn: () => assistant.entries("pending") });
@@ -53,12 +87,14 @@ function CoordinatorQueue() {
   const closed = (questions.data ?? []).filter((q) => q.status !== "open");
   return (
     <div className="grid gap-5 lg:grid-cols-2">
-      <Section icon={<Inbox className="h-4 w-4" />} title={`Handed-over questions (${open.length})`} subtitle="No approved answer, a policy topic, or low confidence">
-        {open.length === 0 && <p className="text-[13px] text-muted">Nothing waiting.</p>}
+      <Section icon={<Inbox className="h-4 w-4" />} title={`Handed-over questions (${open.length})`} subtitle="Programme rules no approved answer covers, questions with no approved answer, and ones the model flagged">
+        {questions.isError && <ErrorNote error={`Couldn't load the questions: ${message(questions.error)}`} onRetry={() => questions.refetch()} />}
+        {questions.isPending && <Loading />}
+        {questions.isSuccess && open.length === 0 && <p className="text-[13px] text-muted">Nothing waiting.</p>}
         <div className="space-y-3">
           {open.map((q) => (
             <div key={q.question_id} className="rounded-ctl border border-line p-3 text-[13px]">
-              <div className="flex flex-wrap items-center gap-2"><strong>{q.question_id}</strong> “{q.question}” {q.count > 1 && <Badge tone="warn">asked {q.count}×</Badge>}</div>
+              <div className="flex flex-wrap items-center gap-2"><span className="font-mono text-[11.5px] text-muted">{q.question_id}</span> <strong>“{q.question}”</strong> {q.count > 1 && <Badge tone="warn">asked {q.count}×</Badge>}</div>
               <p className="mt-1 text-[12px] text-muted">{q.asked_by_role}{q.student_id ? ` · ${q.student_id}` : ""} · {fmtDate(q.last_asked_at)} · {q.reason}</p>
               <div className="mt-2 grid gap-2">
                 <InlineForm label="Reply to the student" button="Send reply" pending={action.pending} onSubmit={(t) => action.run(() => assistant.reply(q.question_id, t), "Reply sent")} />
@@ -88,7 +124,9 @@ function CoordinatorQueue() {
           </Section>
         )}
         <Section title={`Pending answers (${pending.data?.length ?? 0})`} subtitle="The assistant never uses an answer until it is approved">
-          {(pending.data ?? []).length === 0 && <p className="text-[13px] text-muted">None.</p>}
+          {pending.isError && <ErrorNote error={`Couldn't load the pending answers: ${message(pending.error)}`} onRetry={() => pending.refetch()} />}
+          {pending.isPending && <Loading />}
+          {pending.isSuccess && pending.data.length === 0 && <p className="text-[13px] text-muted">None.</p>}
           <div className="space-y-2">
             {pending.data?.map((e) => (
               <div key={e.faq_id} className="rounded-ctl border border-line p-3 text-[13px]">
