@@ -43,6 +43,7 @@ docs/PLAN.md        roadmap, status and open tasks
 
 ```bash
 scripts/dev.sh                       # backend :8000 + frontend :5173 (add --reset for fresh data)
+scripts/serve.sh --tunnel            # build + one process + a public https link (docs/hosting.md); --check first
 cd backend && uv sync && uv run pytest
 cd backend && uv run uvicorn app.main:app --reload     # API docs at http://127.0.0.1:8000/docs
 cd frontend && npm install && npm run dev               # real backend via the /api proxy (start it first)
@@ -89,8 +90,10 @@ one is a bug even if tests pass.
     because one module's action can change another's records). Colours and fonts only from `tokens.css` utilities (`bg-navy`, `text-muted`, …);
     every page shows its owner chip (`P01`…`P07`); the synthetic-data banner stays on every page;
     keep text contrast WCAG AA (gold is never text on white: use `text-gold-ink`).
-11. **No secrets in git.** `.env` is ignored; commit only `.env.example`. The optional OpenRouter key
-    for the assistant goes in `backend/.env` (see `backend/.env.example`). Tests must never call the real model.
+11. **No secrets in git.** `.env` is ignored; commit only `.env.example`. The OpenRouter key for the assistant
+    is the school's: it lives only on the machine that runs the backend, in `~/.config/coop-platform/secrets.env`
+    (`chmod 600`, or `$COOP_SECRETS_FILE`), never in a repo, a submission zip or the browser (see
+    `docs/hosting.md`). Tests must never call the real model (`tests/conftest.py` removes the key for every test).
 
 ## Gotchas
 

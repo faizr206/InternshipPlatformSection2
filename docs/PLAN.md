@@ -144,7 +144,9 @@ Open follow-ups for every team:
   reviewed evidence on profile v3); P04 → P07 (application, offer, confirmation, advisor). `npm run e2e`
 - [ ] `docs/demo-script.md`: click-by-click script for the final presentation
 - [x] `docs/data-dictionary.md` v4: one dictionary for all modules, handoffs and APIs
-- [ ] `scripts/demo.sh`: build frontend → uvicorn serves it → ngrok (adapt `legacy/p04-p05-coop/scripts/demo.sh`)
+- [x] `scripts/serve.sh` (planned as `demo.sh`, Team P6/P7): build the frontend, then one uvicorn process serves it,
+  with an optional free Cloudflare quick tunnel (`--tunnel`) for a public link. Also `--check`, `--lan`, `--reset`,
+  a systemd unit (`deploy/coop-platform.service`) and the guide `docs/hosting.md`.
 - [x] Accessibility pass: axe (WCAG 2.1 A/AA) on every page of every role at 375px in CI (`frontend/e2e/accessibility.spec.ts`);
   fixed label-in-name, contrast, sideways scrolling and keyboard access to scrolling tables. A manual screen-reader run is still worth doing
 - [ ] Merge `integration/bootstrap` into `main`; protect `main` (CI required)
@@ -213,4 +215,6 @@ All 19 stories were checked against their acceptance criteria in the combined ap
 - Botpress chatbot: dropped in favour of the merged assistant. Confirm with P01–P03.
 - Assistant: P01–P03's approved answers on remote work and working abroad (FAQ-13, FAQ-14) now answer those
   questions, so they are no longer handed to the coordinator as waypoint did. Confirm both teams agree.
-- Final hosting: ngrok from one laptop, or a free host (Render/Fly) for the presentation?
+- Final hosting: Team P6/P7 proposes one Linux computer running `scripts/serve.sh --tunnel` (`docs/hosting.md`). The
+  assistant's key stays on that machine. Free hosts are a poor fit: Render's free tier sleeps after 15 minutes idle,
+  and its disk is wiped on restart, which loses the SQLite data. Confirm at Scrum of Scrums.
