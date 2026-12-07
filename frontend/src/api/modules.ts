@@ -158,7 +158,8 @@ export const p06 = {
 
 // ---------- P07 progress ----------
 export interface Goal { goal_id: string; text: string; outcomes: string[] }
-export interface LogEntry { log_id: string; week: number; date: string; goal_id: string | null; status: string; period: string; versions: { v: number; at: string; text: string; evidence: string[] }[]; feedback: { at: string; by: string; type: string; text: string }[] }
+/** seq numbers versions and feedback in recording order, so same-day history keeps its order (older records may lack it). */
+export interface LogEntry { log_id: string; week: number; date: string; goal_id: string | null; status: string; period: string; versions: { v: number; seq?: number; at: string; text: string; evidence: string[] }[]; feedback: { seq?: number; at: string; by: string; type: string; text: string }[] }
 export interface ActionItem { action_id: string; text: string; owner: string; due: string; status: string; closure: string; closed_at: string | null; created_by: string; overdue: boolean }
 export interface P07Record {
   student_id: string; display_name: string; today: string; outcomes: { outcome_id: string; name: string }[];
@@ -168,7 +169,8 @@ export interface P07Record {
   period?: { label: string; start: string; end: string };
   agreement?: { goals: Goal[]; status: string; signoffs: Record<"student" | "supervisor" | "advisor", string | null> };
   logs?: LogEntry[];
-  evidence?: { evidence_id: string; title: string; date: string; source: string; in_period: boolean }[];
+  /** usable: can support a Period 1 judgement (inside the period and not after the demo date, or reviewed P06 evidence). */
+  evidence?: { evidence_id: string; title: string; date: string; source: string; in_period: boolean; usable?: boolean }[];
   judgements?: { outcome_id: string; name: string; level: string; evidence: string[]; by: string | null; at: string | null; evidence_missing: boolean }[];
   milestones?: { milestone_id: string; text: string; done: boolean; done_at: string | null }[];
   actions?: ActionItem[];
