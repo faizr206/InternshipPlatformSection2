@@ -24,4 +24,22 @@ else:
     print("==> Could not load the demo scenario; use the Demo menu to reset", flush=True)
 PY
 fi
+# Keep a free Render service awake: it sleeps after 15 min without inbound traffic, and a request to its own
+# public address (RENDER_EXTERNAL_URL, set by Render) comes back through Render's router, so it counts as a visit.
+# KEEP_AWAKE_MINUTES=0 turns this off.
+AWAKE_URL="${KEEP_AWAKE_URL:-${RENDER_EXTERNAL_URL:-}}"
+if [ -n "$AWAKE_URL" ] && [ "${KEEP_AWAKE_MINUTES:-10}" != "0" ]; then
+  .venv/bin/python - "$AWAKE_URL/api/demo/settings" "${KEEP_AWAKE_MINUTES:-10}" <<'PY' &
+import sys, time, urllib.request
+url, minutes = sys.argv[1], float(sys.argv[2])
+print(f"==> Keep-awake: GET {url} every {minutes:g} min", flush=True)
+while True:
+    time.sleep(minutes * 60)
+    try:
+        status = urllib.request.urlopen(url, timeout=60).status
+    except Exception as exc:
+        status = repr(exc)
+    print(f"==> Keep-awake ping: {status}", flush=True)
+PY
+fi
 wait "$PID"
