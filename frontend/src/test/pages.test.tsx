@@ -324,4 +324,17 @@ describe("Co-op placement (P07)", () => {
     expect(within(outside).getByText("EV-0105")).toBeInTheDocument();
     expect(within(outside).queryByText("EV-0101")).not.toBeInTheDocument();
   });
+
+  it("names the skills P06 reviewed, as the Profile does, instead of showing skill IDs (readiness)", async () => {
+    as("student");
+    vi.spyOn(modules.p07, "record").mockResolvedValue(record({
+      readiness: { demonstrated: [{ skill_id: "SK-JIRA", evidence_id: "EV-0001", review_date: "2026-11-27" }], in_progress: ["SK-SQL"] },
+    }));
+    renderApp("/placement");
+    expect(await screen.findByText("Still preparing: SQL")).toBeInTheDocument(); // waits for the skill names
+    const jira = screen.getByTitle("SK-JIRA");
+    expect(jira).toHaveTextContent(/^Jira\s*· Reviewed$/);
+    expect(jira.closest("li")).toHaveTextContent(/EV-0001 · 27 Nov 2026$/);
+    expect(screen.queryByText(/SK-(JIRA|SQL)/)).not.toBeInTheDocument();
+  });
 });

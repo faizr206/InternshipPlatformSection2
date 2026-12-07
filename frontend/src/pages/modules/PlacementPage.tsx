@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { p07, type Goal, type LogEntry, type NextStep, type P07Record } from "@/api/modules";
 import type { Role } from "@/api/types";
-import { ErrorNote, Field, Input, InlineForm, KeyValues, Loading, NativeSelect, Notice, Section, StatusBadge, TextArea, Timeline, fmtDate, useAction } from "@/components/kit";
+import { ErrorNote, Field, Input, InlineForm, KeyValues, Loading, NativeSelect, Notice, Section, SkillChip, StatusBadge, TextArea, Timeline, fmtDate, useAction, useSkillNames } from "@/components/kit";
 import { Badge, Button, Card, EmptyState, Tabs, TabsContent, TabsList, TabsTrigger, buttonStyles, type Tone } from "@/components/ui";
 import { roleLabel, useDemo } from "@/context/DemoContext";
 import { cn } from "@/lib/cn";
@@ -133,9 +133,11 @@ function PlacementRecord() {
 function Overview({ r, role }: { r: P07Record; role: Role }) {
   const p = r.placement!;
   const action = useAction();
+  const { data: names } = useSkillNames();
   const [advisor, setAdvisor] = useState(r.advisors[0]?.name ?? "");
   return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
+    // Two columns from xl, as on Profile and Matching; minmax(0, 1fr) lets long content wrap instead of widening the page.
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_340px]">
       <Section icon={<ClipboardList className="h-4 w-4" />} title={`${p.role} · ${p.employer_name}`} subtitle={`${p.placement_id} · confirmed by ${p.confirmed_by ?? "the university"} · received ${fmtDate(p.received_at)}`}
         action={<Badge tone="ok">University confirmed</Badge>}>
         <KeyValues items={[
@@ -153,9 +155,10 @@ function Overview({ r, role }: { r: P07Record; role: Role }) {
       </Section>
       <Section title="Preparation readiness (from P06)" subtitle="Reviewed evidence can support outcomes">
         {r.readiness.demonstrated.length === 0 ? <p className="text-[13px] text-muted">No demonstrated skills yet.</p> : (
-          <ul className="space-y-1 text-[13px]">{r.readiness.demonstrated.map((d) => <li key={d.evidence_id}><Badge tone="ok">{d.skill_id}</Badge> {d.evidence_id} · reviewed {fmtDate(d.review_date)}</li>)}</ul>
+          // Skill names, not IDs, in the same chip as the Profile page ("Jira · Reviewed").
+          <ul className="space-y-1 text-[13px]">{r.readiness.demonstrated.map((d) => <li key={d.evidence_id}><SkillChip id={d.skill_id} names={names} status="reviewed" /> {d.evidence_id} · {fmtDate(d.review_date)}</li>)}</ul>
         )}
-        {r.readiness.in_progress.length > 0 && <p className="mt-2 text-[13px] text-muted">Still preparing: {r.readiness.in_progress.join(", ")}</p>}
+        {r.readiness.in_progress.length > 0 && <p className="mt-2 text-[13px] text-muted">Still preparing: {r.readiness.in_progress.map((id) => names?.[id] ?? id).join(", ")}</p>}
       </Section>
     </div>
   );
@@ -170,7 +173,7 @@ function Agreement({ r, role }: { r: P07Record; role: Role }) {
   const agreed = a.status === "agreed";
   const outcomeName = (id: string) => r.outcomes.find((o) => o.outcome_id === id)?.name ?? id;
   return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
       <Section icon={<Target className="h-4 w-4" />} title="Three goals for Period 1" subtitle="Each goal maps to at least one programme outcome" action={<StatusBadge status={a.status} />}>
         {a.goals.length === 0 && <p className="text-[13px] text-muted">No goals yet. The student drafts three; the supervisor and advisor then agree them.</p>}
         <ul className="space-y-3">
@@ -178,7 +181,7 @@ function Agreement({ r, role }: { r: P07Record; role: Role }) {
             <li key={g.goal_id} className="rounded-ctl border border-line p-3 text-[13px]">
               <div className="flex items-start justify-between gap-2"><div><span className="font-mono text-[11.5px] text-muted">{g.goal_id}</span> <strong>{g.text}</strong></div>
                 {!agreed && role === "student" && <Button size="sm" variant="ghost" onClick={() => action.run(() => p07.removeGoal(p.placement_id, g.goal_id), "Goal removed")}>Remove</Button>}</div>
-              <div className="mt-1.5 flex flex-wrap gap-1">{g.outcomes.map((o) => <Badge key={o} tone="blue">{o} · {outcomeName(o)}</Badge>)}</div>
+              <div className="mt-1.5 flex flex-wrap gap-1">{g.outcomes.map((o) => <Badge key={o} tone="blue" className="whitespace-normal">{o} · {outcomeName(o)}</Badge>)}</div>
             </li>
           ))}
         </ul>
@@ -276,7 +279,7 @@ function Progress({ r, role }: { r: P07Record; role: Role }) {
   const usableEvidence = (r.evidence ?? []).filter(canUse);
   const otherEvidence = (r.evidence ?? []).filter((e) => !canUse(e));
   return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_360px]">
+    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_360px]">
       <div className="space-y-5">
         <Section icon={<Target className="h-4 w-4" />} title="Outcome judgements" subtitle="Each judgement is linked to evidence, or shown as missing evidence">
           <ul className="space-y-3">
@@ -324,7 +327,7 @@ function Progress({ r, role }: { r: P07Record; role: Role }) {
             ))}
           </ul>
           {role === "advisor" && (
-            <div className="mt-4 grid gap-2 sm:grid-cols-[1fr_140px_150px_auto] sm:items-end">
+            <div className="mt-4 grid gap-2 lg:grid-cols-[minmax(0,1fr)_140px_150px_auto] lg:items-end">
               <Field label="New action"><Input value={act.text} onChange={(e) => setAct({ ...act, text: e.target.value })} /></Field>
               <Field label="Owner"><NativeSelect value={act.owner} onChange={(e) => setAct({ ...act, owner: e.target.value })}>{["student", "supervisor", "advisor", "coordinator"].map((o) => <option key={o}>{o}</option>)}</NativeSelect></Field>
               <Field label="Due"><Input type="date" value={act.due} onChange={(e) => setAct({ ...act, due: e.target.value })} /></Field>
@@ -405,7 +408,7 @@ function Final({ r, role }: { r: P07Record; role: Role }) {
           ) : <p className="text-[13px] text-muted">Not recorded yet. Official grading follows university process.</p>}
         </Section>
       </div>
-      <div className={cn("grid gap-5", outside.length > 0 && "lg:grid-cols-[1fr_340px]")}>
+      <div className={cn("grid gap-5", outside.length > 0 && "xl:grid-cols-[minmax(0,1fr)_340px]")}>
         <GoalTrace r={r} />
         {outside.length > 0 && (
           <Section title="Evidence outside this period" subtitle={`Not counted towards ${period.label} (${fmtDate(period.start)} – ${fmtDate(period.end)}) and never shown as achieved`}>

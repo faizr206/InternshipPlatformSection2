@@ -160,3 +160,18 @@ test("P07 end of Period 1: the advisor follows the next step, traces the goals a
   await openAs(page, "student", "/placement");
   await expect(page.getByText("Period 1 is complete: employer feedback and the final review are recorded.")).toBeVisible();
 });
+
+test("P07 fits laptop screens: no placement tab scrolls sideways at 1024 or 1100px", async ({ page }) => {
+  await reset(page, "end"); // every tab has content: goals, logs, actions, evidence outside the period
+  await openAs(page, "advisor", "/placement"); // the advisor also sees the action form and the final review form
+  for (const width of [1024, 1100]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const name of ["Placement", "Learning agreement", "Logbook", "Progress & actions", "Final review"]) {
+      const tab = page.getByRole("tab", { name: new RegExp(`^${name}`) });
+      await tab.click();
+      await expect(tab).toHaveAttribute("data-state", "active");
+      const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      expect(wide, `${name} at ${width}px`).toBe(false);
+    }
+  }
+});
