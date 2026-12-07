@@ -4,7 +4,8 @@ Python port of Team P6/P7's engine (legacy/p06-p07-waypoint/source/src/ai_engine
 guard (legacy/p01-p03-ipp/src/faq.js detectPii). It answers ONLY with approved entries and never writes policy:
 - personal information in the question (email, phone, IDs, "my name is") -> refused, nothing stored;
 - a question about another named student -> the privacy answer (FAQ-10), no data shown;
-- a policy topic no approved entry covers (pay, GPA, visas, ...) -> handed to the coordinator;
+- a policy topic (pay, GPA, visas, ...) that the closest confident approved entry does not cover -> handed to
+  the coordinator (once the coordinator approves an entry that covers it, that entry is used);
 - best match below 0.45, or fewer than two shared terms -> handed to the coordinator;
 - otherwise the closest approved entry, quoted with its source.
 """
@@ -27,8 +28,10 @@ SYN = {
     "suggest": "match", "suggested": "match", "matching": "match", "matches": "match", "fit": "match", "fits": "match",
     "suitable": "match", "good": "match",
     "internship": "placement", "internships": "placement", "coop": "placement", "co-op": "placement", "job": "placement",
-    "position": "placement", "opportunity": "placement", "opportunities": "placement", "placements": "placement",
-    "role": "placement",
+    "position": "placement", "placements": "placement", "role": "placement",
+    # "opportunity" stays its own term: it is the employer's listing (P02/P03), so "How is an opportunity approved?"
+    # must reach the listing-approval answer, not the placement-approval one.
+    "opportunities": "opportunity",
     "approves": "approve", "approved": "approve", "approval": "approve", "confirm": "approve", "confirms": "approve",
     "confirmation": "approve", "authorise": "approve", "authorize": "approve", "official": "approve", "signs": "sign",
     "sign-off": "sign",
@@ -49,8 +52,12 @@ PII_PATTERNS = [
     ("phone number", re.compile(r"(?:\+?\d[\s().-]?){9,}\d")),
     ("ID or long number", re.compile(r"\d{6,}")),
     ("student ID", re.compile(r"\b(?:coop-?[a-z]?\d{2,}|stu-?\d{2,})\b", re.I)),
-    ("self-introduction", re.compile(r"\b(?:my name is|my name's|i am called|i'm called|call me|my (?:e-?mail|phone|"
-                                     r"mobile|number|address|id|student id|passport|birthday))\b", re.I)),
+    # Sharing a detail ("my name is", "my phone number is ...", "you can call me on"), not asking about one
+    # ("When will the employer call me?", "my number of hours", "Is my address shown to employers?").
+    ("self-introduction", re.compile(r"\b(?:my name is|my name's|i am called|i'm called|(?:you can|please) call me|"
+                                     r"call me (?:on|at)|my (?:e-?mail|phone|mobile|contact|address|id|student id|passport|"
+                                     r"birthday)(?: number| address)?\s*(?:is\b|:)|my (?:phone |mobile |contact )?number"
+                                     r"\s*(?:is\b|:))", re.I)),
     ("sensitive identifier", re.compile(r"\b(?:passport|emirates id|national id|ssn|social security|credit card|"
                                         r"date of birth|dob)\b", re.I)),
 ]
@@ -84,6 +91,15 @@ def detect_pii(text: str) -> list[str]:
 def sensitive_term(text: str) -> str | None:
     padded = " " + re.sub(r"[^a-z0-9\s]", " ", (text or "").lower()) + " "
     return next((t for t in seed()["sensitive_terms"] if f" {t} " in padded), None)
+
+
+def mentions(entry: dict | None, term: str) -> bool:
+    """True when an approved entry's question, phrasings, keywords or answer use the policy term."""
+    if not entry:
+        return False
+    text = " ".join([entry.get("question", ""), *entry.get("alternatives", []), " ".join(entry.get("keywords", [])),
+                     entry.get("answer", "")])
+    return f" {term} " in " " + re.sub(r"[^a-z0-9\s]", " ", text.lower()) + " "
 
 
 def other_person(text: str, students: list[dict], self_id: str | None) -> dict | None:
@@ -141,6 +157,23 @@ class Index:
         return out
 
 
+def normalize(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9\s]", " ", str(text or "").lower()).split())
+
+
+def exact_entry(question: str, entries: list[dict]) -> dict | None:
+    """The entry whose own question (first) or one listed phrasing is exactly this question, if exactly one is."""
+    q = normalize(question)
+    for field in ("question", "alternatives"):
+        hits = [e for e in entries
+                if q in ({normalize(e["question"])} if field == "question" else {normalize(a) for a in e.get("alternatives", [])})]
+        if len(hits) == 1:
+            return hits[0]
+        if hits:
+            return None  # two entries share this wording: let the ranking and the coordinator decide
+    return None
+
+
 def answer(question: str, entries: list[dict], students: list[dict], self_id: str | None = None) -> dict:
     """Returns {kind: answer|handoff|refused, guard, entry?, score, matched, ranked, reason}."""
     pii = detect_pii(question)
@@ -157,12 +190,17 @@ def answer(question: str, entries: list[dict], students: list[dict], self_id: st
         return {"kind": "answer", "guard": "privacy", "entry": entry, "score": 1, "matched": ["other person named"],
                 "ranked": top, "reason": f"Asked about another student ({person['student_id']}); privacy answer given, "
                                          "no data shown."}
+    exact = exact_entry(question, entries)
+    if exact:
+        return {"kind": "answer", "guard": None, "entry": exact, "score": 1.0, "matched": ["exact approved wording"],
+                "ranked": top, "reason": f"Asked in the approved wording of {exact['faq_id']}."}
+    confident = bool(tokens(question)) and best["score"] >= THRESHOLD and len(best["matched"]) >= 2
     term = sensitive_term(question)
-    if term:
+    if term and not (confident and mentions(best["entry"], term)):
         return {"kind": "handoff", "guard": "policy", "entry": None, "score": round(best["score"], 2),
-                "matched": best["matched"], "ranked": top,
+                "matched": best["matched"], "ranked": top, "term": term,
                 "reason": f"“{term}” is a policy topic that no approved source covers."}
-    if not tokens(question) or best["score"] < THRESHOLD or len(best["matched"]) < 2:
+    if not confident:
         return {"kind": "handoff", "guard": "confidence", "entry": None, "score": round(best["score"], 2),
                 "matched": best["matched"], "ranked": top,
                 "reason": f"Best approved match {best['faq_id']} scored {best['score']:.2f} (needs {THRESHOLD} and two "

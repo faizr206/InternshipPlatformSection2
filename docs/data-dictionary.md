@@ -195,12 +195,14 @@ cases, how a result is challenged, and limitations.
 | Module (`seed/p06/catalogue.json`) | module_id (`MOD-JIRA-101` full; `MOD-SQL-101`, `MOD-VIZ-101` outline), skill_id, status, title, outcome, minutes, resource {title, minutes, parts}, task, checklist[] |
 | Gap (`prep_gaps`) | gap_id, student_id, skill_id, opportunity_id/version, recommendation_id, profile_version, source `P05`/`manual`, reason, created_at (demo date), created_by, status `open`/`closed` |
 | Resource completion (`prep_resources`) | student_id, module_id, completed_at. Recorded as activity only; never demonstrates a skill |
-| Practice board (`prep_boards`) | items {key `OPS-104`…, summary ≥ 8 characters, assignee, status `todo`/`inprogress`/`done`}; log {key, from, to, reason ≥ 3 words, at} |
-| Submission (`prep_submissions`) | evidence_id `EV-0001`, student_id, skill_id, module_id, status `submitted`/`revision`/`not_yet`/`demonstrated`, versions {v, at, explanation ≥ 25 words, board snapshot}, reviews {at, by, decision, comment, checklist[bool]} |
+| Practice board (`prep_boards`) | items {key `OPS-104`…, summary ≥ 8 characters, assignee, status `todo`/`inprogress`/`done`}; log {key, from, to, reason ≥ 3 words, at, owner (the item's owner at the time of the move; older moves lack it)} |
+| Submission (`prep_submissions`) | evidence_id `EV-0001`, student_id, skill_id, module_id, status `submitted`/`revision`/`not_yet`/`demonstrated`, versions {v, at, explanation ≥ 25 words, board snapshot}, reviews {at, by, decision, comment, checklist[bool]}. Versions and reviews alternate: review *n* answers version *n* |
+| Submission list (`GET /api/p06/submissions?status=`) | every submission (or one status) with status_label, display_name and module: decided submissions stay findable with their whole history. `/review-queue` is the same list for `submitted` |
 
 **Rules:**
 - One open gap per student and skill.
-- A board item needs an owner before it moves.
+- A board item needs an owner before it moves. Adding, assigning and moving an item are logged
+  (`board_item_added`, `board_item_assigned`, `board_item_moved`; ref = student_id).
 - `demonstrated` requires every checklist item; `revision` and `not_yet` require a comment.
 - A demonstrated skill closes the gap.
 
@@ -209,13 +211,15 @@ cases, how a result is challenged, and limitations.
 | Record | Fields |
 |---|---|
 | Placement (`p07_placements`) | placement_id, student_id, opportunity_id/version, application_id, employer_name, location, role, period_start/end, supervisor_name, supervisor_contact (staff only), academic_advisor, advisor_assigned_by/at, status `university_confirmed`, confirmed_by/at, received_at |
-| Learning agreement (`p07_agreements`) | goals [{goal_id `G1`–`G3`, text ≥ 10 characters, outcomes[]}] (exactly 3), status `draft`/`agreed`, signoffs {student, supervisor, advisor: date or null} |
-| Log entry (`p07_logs`) | log_id `LOG-01`, week, date, goal_id, status `submitted`/`feedback`/`revised`/`acknowledged`, period `P1`/`P2`, versions {v, at, text ≥ 8 words, evidence[]}, feedback {at, by, type `note`/`request`, text} |
-| Evidence (`p07_evidence`) | evidence_id `EV-0101`…, title, date, source (`Student`, `Supervisor`, `Peer`). Reviewed P06 evidence is listed too, with source `P06` |
-| Judgement (`p07_judgements`) | outcome_id, level `none`/`developing`/`achieved`, evidence[] (required unless `none`), by, at |
+| Learning agreement (`p07_agreements`) | goals [{goal_id `G1`–`G3`, text ≥ 10 characters, outcomes[]}] (exactly 3), status `draft`/`agreed`, signoffs {student, supervisor, advisor: date or null} (simulated: no e-signature) |
+| Log entry (`p07_logs`) | log_id `LOG-01`, week, date, goal_id, status `submitted`/`feedback`/`revised`/`acknowledged`, period `P1`/`P2`, versions {v, seq, at, text ≥ 8 words, evidence[]}, feedback {seq, at, by, type `note`/`request`, text}. `seq` numbers versions and feedback together in recording order (1, 2, 3 …), so a history from one day still reads in the order it happened |
+| Evidence (`p07_evidence`) | evidence_id `EV-0101`…, title, date, source (`Student`, `Supervisor`, `Peer`). Reviewed P06 evidence is listed too, with source `P06`. In the student record each item also has `in_period` (dated inside the placement period) and `usable` (can support a Period 1 judgement: `in_period` and not after the demo date, or source `P06`) |
+| Judgement (`p07_judgements`) | outcome_id, level `none`/`developing`/`achieved`, evidence[] (required unless `none`; usable evidence only), by, at |
 | Milestone (`p07_milestones`) | milestone_id `MS-1`, text, done, done_at. Never demonstrates an outcome |
 | Action (`p07_actions`) | action_id `ACT-01`, text ≥ 8 characters, owner (`student`/`supervisor`/`advisor`/`coordinator`), due, status `open`/`closed`, closure ≥ 5 characters, closed_at, overdue (derived from the demo date) |
 | Final review (`p07_final_reviews`) | employer {by, at, text ≥ 10 words, would_host}; advisor {by, at, outcomes {LO: level}, summary ≥ 10 words, next_goal, period `P1`} |
+| Next step (worked out, not stored) | next_step {status, text, owners[]} in the student record and in each placement summary. owners are the roles that act now (empty when complete). Statuses in order: `advisor_needed`, `goals_needed`, `agreement_signoff`, `log_revision`, `log_acknowledgement`, `action_overdue`, `complete`, `period_upcoming`, `period_in_progress`, `period_ended`. Period 2 logs are not part of Period 1's steps |
+| Placement summary (`GET /api/p07/placements`) | the placement fields plus display_name, agreement_status, counts {logs_awaiting_supervisor, overdue_actions}, next_step. `?advisor=` keeps one advisor's placements (P7-02). supervisor_contact is left out unless `viewer_role` is a staff role (default `student`) |
 
 **Rules:**
 - Placements:
@@ -224,7 +228,10 @@ cases, how a result is challenged, and limitations.
   - the listing must be published;
   - the period must be a valid date range.
 - The advisor signs only after being assigned. The agreement locks when all three have signed.
+- Adding or removing a goal resets the sign-offs and is logged (`goal_added`, `goal_removed`).
 - A revision must change the log text.
+- A judgement accepts only usable evidence. Evidence from another period, or dated after the demo date, returns
+  `422` with `errors.evidence_ids` naming it.
 - An outcome can be `achieved` in the final review only with evidence dated inside the period, or reviewed
   P06 evidence. Period 2 logs and evidence never count for Period 1.
 
@@ -233,17 +240,45 @@ cases, how a result is challenged, and limitations.
 | Record | Fields |
 |---|---|
 | Approved entry (`seed/assistant/faq.json` + `assistant_entries`) | faq_id `FAQ-01`…, topic, question, alternatives[], keywords[], answer, source, team; coordinator entries have status `pending`/`approved` and are used only once approved |
-| Handed-over question (`assistant_questions`) | question_id `Q-001`, question, asked_by_role, student_id, reason, count, status `open`/`answered`/`dismissed`, reply, replied_by/at |
-| Answer (`POST /api/assistant/ask`) | kind `answer`/`handoff`/`refused`/`chat`, mode `retrieval`/`llm`, answer, faq_id(s), source, guard (`privacy`/`pii`/`policy`/`confidence`), question_id, approved_text |
+| Handed-over question (`assistant_questions`) | question_id `Q-001`, question, asked_by_role, student_id, reason, count, status `open`/`answered`/`dismissed`, reply, replied_by/at. One record per question and student: the same student asking again adds 1 to count; another student gets a record of their own, so the reply reaches them. Only an `open` question can be answered or dismissed (else 409) |
+| Answer (`POST /api/assistant/ask`) | kind `answer`/`handoff`/`refused`/`chat`, mode `retrieval`/`llm`, basis `approved`/`general`/`none`, answer, faq_id(s), source, guard (`privacy`/`pii`/`policy`/`confidence`), question_id (set only when the question really was handed over), approved_text, model, reason |
+| Status (`GET /api/assistant/status`) | mode, model, approved_entries, llm_enabled, llm_calls_today, daily_cap, per_minute, note (for everyone, follows the mode), setup_hint (for the coordinator: how to switch the model on; null in model mode). **Never the key.** |
 
 **Guards, in order:**
 1. Personal information: refused and not stored.
 2. Another named student: the privacy answer.
-3. A policy topic with no approved source: handed to the coordinator.
+3. A policy topic (pay, GPA, visas, credits, deadlines, …) that the closest confident approved entry does not
+   cover: handed to the coordinator. Once the coordinator approves an entry that covers it, that entry is the
+   answer, and approving it closes the open questions it answers.
 4. A score below 0.45, or fewer than 2 shared terms: handed to the coordinator.
 
 The optional model (OpenRouter) sees only the question and the closest approved entries. It never sees
 privacy questions, and its citations are limited to the entries it was sent.
+
+**Answer rule (Team P6/P7, Sprint 4: hybrid, leaning flexible):**
+- An approved entry that fits is the answer, with its source: `basis: approved`. In model mode the approved text
+  is returned in `approved_text`. When retrieval is confident but the model cites nothing, that entry is still returned.
+- When no entry fits, the model may still give friendly general guidance, labelled `basis: general`. It is never
+  presented as a programme rule, and the UI says "General guidance — not an approved programme answer".
+- A policy topic no approved entry covers always goes to the coordinator, even if the model did not ask for it.
+  Otherwise the model's `needs_coordinator` decides.
+- No bare "I don't know". A hand-over is warm and says where the reply will appear: students see the
+  coordinator's replies under "Your questions" in the chat and on the Assistant page.
+- Greetings, thanks and goodbyes get a short reply (`kind: chat`) and are never handed over.
+
+**Model key and limits:**
+- The key is the school's and is read on the server only, from the first place that sets it:
+  1. the environment;
+  2. `backend/.env`;
+  3. the repo `.env`;
+  4. (recommended) a secrets file outside the repo: `$COOP_SECRETS_FILE`, or by default `~/.config/coop-platform/secrets.env` with `chmod 600`.
+- Blank values in files are skipped. An empty environment variable still wins; the e2e tests use this to force retrieval mode.
+- Model calls are capped:
+  - per visitor per minute: `ASSISTANT_LLM_PER_MINUTE`, default 8;
+  - per day for the whole site: `ASSISTANT_LLM_DAILY_CAP`, default 300, reset at local midnight on the real date.
+- `ASSISTANT_LLM=off` switches the model off.
+- A capped call falls back to the approved text, and `reason` says why. Retrieval answers are never capped.
+- Behind the tunnel, a visitor is identified by `CF-Connecting-IP` or the right-most `X-Forwarded-For` entry. These headers are trusted only on requests from the loopback address.
 
 ---
 
@@ -276,7 +311,7 @@ Full, typed list: http://127.0.0.1:8000/docs (FastAPI OpenAPI).
 | P02/P03 | `GET/POST /api/submissions`, `POST /api/submissions/{id}/resubmit`, `POST …/revise`, `GET …/versions`, `POST …/decision`, `GET /api/review-queue`, `GET /api/review/checklist`, `POST /api/opportunities/{id}/publish`, `POST …/close`, `GET …/decisions` |
 | P04 | `GET /api/opportunities`, `POST /api/applications`, `POST /api/applications/draft`, `PUT/POST /api/applications/{id}[/submit]`, `POST …/decisions`, `POST …/interview[/complete]`, `POST …/offer-response`, `POST …/withdraw`, `POST …/confirm-placement`, `GET /api/applications`, `GET /api/students/{id}/applications`, `GET /api/placements` |
 | P05 | `POST/GET /api/students/{id}/recommendations`, `GET …/recommendation-runs`, `POST /api/recommendations/{id}/gaps/{skill}/handoff`, `POST …/flags`, `GET /api/corrections`, `POST /api/corrections/{id}/record|accept`, `POST /api/ai/statement-draft`, `GET /api/p05/evaluation` |
-| P06 | `/api/p06/modules`, `/students/{id}/plan`, `/students/{id}/gaps`, `/resources/{module}/complete`, `/board[/items…]`, `/submissions`, `/review-queue`, `/submissions/{ev}/review`, `/students/{id}/readiness`, `/gaps` |
+| P06 | `/api/p06/modules`, `/students/{id}/plan`, `/students/{id}/gaps`, `/resources/{module}/complete`, `/board[/items…]`, `/submissions`, `/review-queue`, `GET /api/p06/submissions[?status=]` (all students, for reviewers), `/submissions/{ev}/review`, `/students/{id}/readiness`, `/gaps` |
 | P07 | `/api/p07/students/{id}`, `/placements[/import]`, `/placements/{id}/advisor`, `/agreement/goals[/{g}/remove]`, `/agreement/sign`, `/logs`, `/logs/{id}/revise|acknowledge|request-detail`, `/milestones`, `/judgements/{lo}`, `/actions`, `/actions/{id}/close`, `/employer-feedback`, `/final-review` |
 | Assistant | `/api/assistant/ask`, `/status`, `/faq`, `/questions[/{id}/reply|dismiss]`, `/entries[/{id}/approve|discard]` |
 | Shared | `/api/home/journey/{id}`, `/api/home/todos`, `/api/home/counts`, `/api/events`, `/api/handoffs`, `/api/people`, `/api/demo/settings`, `/api/demo/today`, `/api/demo/reset` |

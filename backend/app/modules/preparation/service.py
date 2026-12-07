@@ -5,7 +5,7 @@ shared database and generalised from Layla (COOP-B001) to any student. Rules kep
 - one open gap per student and skill; only skills with a P06 module can be prepared (Jira full; SQL, VIZ outline);
 - finishing the resource never marks the skill demonstrated (P06 AC2);
 - board items need a specific summary (>= 8 characters) and an owner before they move;
-  every status move needs a reason of at least three words (P06 AC3);
+  every status move needs a reason of at least three words and is logged with its owner (P06 AC3);
 - evidence needs an explanation of at least 25 words; every submission is a new version (snapshot of the board);
 - the reviewer records demonstrated only when every checklist item is met; revision and not_yet need a comment;
 - every review outcome is sent to P01 (demonstrated -> reviewed skill evidence; P06 AC4) and a demonstrated
@@ -243,6 +243,30 @@ def board(conn, student_id: str) -> dict:
     return {"items": [dict(i) for i in start], "log": [], "next": 104, "people": catalogue()["board_people"]}
 
 
+def board_lock(conn, student_id: str) -> str | None:
+    """Why the board can't change, or None. Once evidence is with the reviewer or demonstrated, the board is the
+    snapshot being judged, so it is locked (legacy P06-X "board locked"); a revision or not-yet decision reopens it."""
+    board_modules = [m["module_id"] for m in catalogue()["modules"] if m["status"] == "full"]
+    row = conn.execute(
+        f"SELECT evidence_id, status FROM prep_submissions WHERE student_id = ? AND status IN ('submitted', 'demonstrated') "
+        f"AND module_id IN ({','.join('?' * len(board_modules))})", (student_id, *board_modules)).fetchone()
+    if not row:
+        return None
+    if row["status"] == "submitted":
+        return f"{row['evidence_id']} is with the reviewer, so the board is locked until the decision."
+    return f"{row['evidence_id']} is demonstrated, so the board is kept as the reviewed evidence."
+
+
+def board_view(conn, student_id: str) -> dict:
+    return {**board(conn, student_id), "locked": board_lock(conn, student_id)}
+
+
+def require_board_open(conn, student_id: str) -> None:
+    reason = board_lock(conn, student_id)
+    if reason:
+        raise HTTPException(409, reason)
+
+
 def save_board(conn, student_id: str, data: dict) -> dict:
     conn.execute("INSERT OR REPLACE INTO prep_boards (student_id, data) VALUES (?,?)", (student_id, json.dumps(data)))
     return data
@@ -259,21 +283,29 @@ def add_item(conn, student_id: str, summary: str) -> dict:
     summary = (summary or "").strip()
     if len(summary) < 8:
         raise HTTPException(422, "Write a specific summary of at least 8 characters.")
+    student = require_student(conn, student_id)
+    require_board_open(conn, student_id)
     data = board(conn, student_id)
     key = f"OPS-{data['next']}"
     data["next"] += 1
     data["items"].append({"key": key, "summary": summary, "assignee": "", "status": "todo", "created_by": "student"})
+    log_event(conn, "P06", "student", student["display_name"], "board_item_added",
+              f"{student['display_name']} added {key} to the practice board: {summary}", student_id)
     return save_board(conn, student_id, data)
 
 
 def assign_item(conn, student_id: str, key: str, assignee: str) -> dict:
     data = board(conn, student_id)
+    require_board_open(conn, student_id)
     people = data.get("people") or catalogue()["board_people"]
     student = require_student(conn, student_id)
     allowed = set(people) | {student["display_name"]}
     if assignee and assignee not in allowed:
         raise HTTPException(422, f"Assign the item to someone on the team: {', '.join(sorted(allowed))}.")
     board_item(data, key)["assignee"] = assignee or ""
+    log_event(conn, "P06", "student", student["display_name"], "board_item_assigned",
+              f"{student['display_name']} made {assignee} the owner of {key}" if assignee
+              else f"{student['display_name']} removed the owner of {key}", student_id)
     return save_board(conn, student_id, data)
 
 
@@ -281,6 +313,7 @@ def move_item(conn, student_id: str, key: str, to: str, reason: str) -> dict:
     if to not in BOARD_STATUSES:
         raise HTTPException(422, f"Status must be one of {', '.join(BOARD_STATUSES)}.")
     data = board(conn, student_id)
+    require_board_open(conn, student_id)
     item = board_item(data, key)
     if not item["assignee"]:
         raise HTTPException(409, f"Give {key} an owner before moving it.")
@@ -288,7 +321,11 @@ def move_item(conn, student_id: str, key: str, to: str, reason: str) -> dict:
         raise HTTPException(409, f"{key} is already in {to}.")
     if words(reason) < 3:
         raise HTTPException(422, "Give a reason of at least three words: what changed and what happens next.")
-    data["log"].append({"key": key, "from": item["status"], "to": to, "reason": reason.strip(), "at": today(conn)})
+    student = require_student(conn, student_id)
+    data["log"].append({"key": key, "from": item["status"], "to": to, "reason": reason.strip(), "at": today(conn),
+                        "owner": item["assignee"]})
+    log_event(conn, "P06", "student", student["display_name"], "board_item_moved",
+              f"{student['display_name']} moved {key} from {item['status']} to {to}: {reason.strip()}", student_id)
     item["status"] = to
     return save_board(conn, student_id, data)
 
@@ -380,15 +417,23 @@ def review(conn, evidence_id: str, decision: str, comment: str, checklist: list[
     return {**load_submission(conn, evidence_id), **result}
 
 
-def review_queue(conn) -> list[dict]:
-    rows = conn.execute("SELECT * FROM prep_submissions WHERE status = 'submitted' ORDER BY evidence_id").fetchall()
+def submissions(conn, status: str = "") -> list[dict]:
+    """Every submission (or those with one status) with the student's name, the module and the full history:
+    versions with board snapshots, and every review."""
+    if status and status not in SKILL_STATUS:
+        raise HTTPException(422, f"Status must be one of {', '.join(s for s in SKILL_STATUS if s != 'none')}.")
+    query = "SELECT * FROM prep_submissions" + (" WHERE status = ?" if status else "") + " ORDER BY evidence_id"
     out = []
-    for r in rows:
+    for r in conn.execute(query, (status,) if status else ()):
         sub = submission_dict(r)
         student = get_student(conn, sub["student_id"])
         out.append({**sub, "display_name": student["display_name"] if student else sub["student_id"],
                     "module": modules()[sub["module_id"]]})
     return out
+
+
+def review_queue(conn) -> list[dict]:
+    return submissions(conn, "submitted")
 
 
 def all_gaps(conn, status: str = "") -> list[dict]:

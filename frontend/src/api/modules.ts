@@ -138,7 +138,10 @@ export interface Module { module_id: string; skill_id: string; status: "full" | 
 export interface ChainStep { key: string; label: string; detail: string; reached: boolean; current: boolean; blocked: boolean }
 export interface PrepGap { gap_id: string; student_id: string; skill_id: string; skill_name: string; module_id: string; module_title: string; module_status: string; source: string; reason: string; opportunity_id: string | null; status: "open" | "closed"; created_at: string; skill_status: string; skill_status_label: string; chain: ChainStep[]; display_name?: string }
 export interface Submission { evidence_id: string; student_id: string; skill_id: string; module_id: string; status: string; status_label: string; versions: { v: number; at: string; explanation: string; board: Board }[]; reviews: { at: string; by: string; decision: string; comment: string; checklist: boolean[] }[]; display_name?: string; module?: Module }
-export interface Board { items: { key: string; summary: string; assignee: string; status: "todo" | "inprogress" | "done" }[]; log: { key: string; from: string; to: string; reason: string; at: string }[]; people?: string[] }
+/** log: every status move with its reason; owner is who owned the item at the time (older moves lack it). */
+export interface Board { items: { key: string; summary: string; assignee: string; status: "todo" | "inprogress" | "done" }[]; log: { key: string; from: string; to: string; reason: string; at: string; owner?: string }[]; people?: string[];
+  /** Why the board can't change (evidence with the reviewer or demonstrated), or null. */
+  locked?: string | null }
 export interface Plan { student_id: string; display_name: string; today: string; gaps: PrepGap[]; next_step: { kind: string; text: string; module_id?: string }; resources: Record<string, string>; submissions: Submission[] }
 export const p06 = {
   modules: () => request<Module[]>("/api/p06/modules"),
@@ -146,6 +149,8 @@ export const p06 = {
   board: (sid: string) => request<Board>(`/api/p06/students/${sid}/board`),
   gaps: () => request<PrepGap[]>("/api/p06/gaps"),
   queue: () => request<Submission[]>("/api/p06/review-queue"),
+  /** Every submission (or one status) with versions, board moves and reviews. */
+  submissions: (status = "") => request<Submission[]>("/api/p06/submissions", { query: { status: status || undefined } }),
   addGap: (sid: string, skill_id: string, reason: string, opportunity_id?: string) => post(`/api/p06/students/${sid}/gaps`, act("coordinator", { skill_id, reason, opportunity_id })),
   completeResource: (sid: string, mid: string) => post(`/api/p06/students/${sid}/resources/${mid}/complete`, act("student")),
   addItem: (sid: string, summary: string) => post<Board>(`/api/p06/students/${sid}/board/items`, act("student", { summary })),
@@ -158,8 +163,17 @@ export const p06 = {
 
 // ---------- P07 progress ----------
 export interface Goal { goal_id: string; text: string; outcomes: string[] }
-export interface LogEntry { log_id: string; week: number; date: string; goal_id: string | null; status: string; period: string; versions: { v: number; at: string; text: string; evidence: string[] }[]; feedback: { at: string; by: string; type: string; text: string }[] }
+/** seq numbers versions and feedback in recording order, so same-day history keeps its order (older records may lack it). */
+export interface LogEntry { log_id: string; week: number; date: string; goal_id: string | null; status: string; period: string; versions: { v: number; seq?: number; at: string; text: string; evidence: string[] }[]; feedback: { seq?: number; at: string; by: string; type: string; text: string }[] }
 export interface ActionItem { action_id: string; text: string; owner: string; due: string; status: string; closure: string; closed_at: string | null; created_by: string; overdue: boolean }
+/** What the placement needs next and which roles act (none once Period 1 is complete). */
+export interface NextStep { status: string; text: string; owners: Role[] }
+/** One row of GET /api/p07/placements (supervisor_contact only for staff viewers). */
+export interface P07PlacementSummary {
+  placement_id: string; student_id: string; display_name: string; employer_name: string; role: string; period_start: string; period_end: string;
+  academic_advisor: string | null; supervisor_contact?: string | null; agreement_status: string;
+  counts: { logs_awaiting_supervisor: number; overdue_actions: number }; next_step: NextStep;
+}
 export interface P07Record {
   student_id: string; display_name: string; today: string; outcomes: { outcome_id: string; name: string }[];
   advisors: { id: string; name: string }[];
@@ -168,15 +182,18 @@ export interface P07Record {
   period?: { label: string; start: string; end: string };
   agreement?: { goals: Goal[]; status: string; signoffs: Record<"student" | "supervisor" | "advisor", string | null> };
   logs?: LogEntry[];
-  evidence?: { evidence_id: string; title: string; date: string; source: string; in_period: boolean }[];
+  /** usable: can support a Period 1 judgement (inside the period and not after the demo date, or reviewed P06 evidence). */
+  evidence?: { evidence_id: string; title: string; date: string; source: string; in_period: boolean; usable?: boolean }[];
   judgements?: { outcome_id: string; name: string; level: string; evidence: string[]; by: string | null; at: string | null; evidence_missing: boolean }[];
   milestones?: { milestone_id: string; text: string; done: boolean; done_at: string | null }[];
   actions?: ActionItem[];
   final?: { employer: { by: string; at: string; text: string; would_host: string } | null; advisor: { by: string; at: string; outcomes: Record<string, string>; summary: string; next_goal: string } | null };
   counts?: { logs_awaiting_supervisor: number; overdue_actions: number };
+  next_step?: NextStep;
 }
 export const p07 = {
   record: (sid: string, role: Role) => request<P07Record>(`/api/p07/students/${sid}`, { query: { viewer_role: role } }),
+  placements: (role: Role, advisor?: string) => request<P07PlacementSummary[]>("/api/p07/placements", { query: { viewer_role: role, advisor } }),
   assignAdvisor: (pid: string, advisor: string) => post(`/api/p07/placements/${pid}/advisor`, act("coordinator", { advisor })),
   addGoal: (pid: string, text: string, outcomes: string[]) => post(`/api/p07/placements/${pid}/agreement/goals`, act("student", { text, outcomes })),
   removeGoal: (pid: string, gid: string) => post(`/api/p07/placements/${pid}/agreement/goals/${gid}/remove`, act("student")),
@@ -195,12 +212,15 @@ export const p07 = {
 };
 
 // ---------- Assistant (coordinator side) and records ----------
-export interface AssistantQuestion { question_id: string; question: string; asked_by_role: string; student_id: string | null; reason: string; count: number; last_asked_at: string; status: string; reply: string | null; replied_by: string | null }
+export interface AssistantQuestion { question_id: string; question: string; asked_by_role: string; student_id: string | null; reason: string; count: number; last_asked_at: string; status: string; reply: string | null; replied_by: string | null; replied_at?: string | null }
+/** Never contains the key. setup_hint is for the coordinator (how to switch the model on). */
+export interface AssistantStatus { mode: "retrieval" | "llm"; model: string | null; approved_entries: number; llm_enabled: boolean; llm_calls_today: number; daily_cap: number; per_minute: number; note: string; setup_hint: string | null }
 export interface AssistantEntry { faq_id: string; topic: string; question: string; answer: string; status: string; created_by: string; approved_by: string | null; source?: string; team?: string }
 export const assistant = {
-  status: () => request<{ mode: string; model: string | null; approved_entries: number; note: string }>("/api/assistant/status"),
+  status: () => request<AssistantStatus>("/api/assistant/status"),
   faq: () => request<AssistantEntry[]>("/api/assistant/faq"),
-  questions: (status = "") => request<AssistantQuestion[]>("/api/assistant/questions", { query: { status } }),
+  questions: (status = "", studentId = "") =>
+    request<AssistantQuestion[]>("/api/assistant/questions", { query: { status: status || undefined, student_id: studentId || undefined } }),
   entries: (status = "") => request<AssistantEntry[]>("/api/assistant/entries", { query: { status } }),
   reply: (qid: string, reply: string) => post(`/api/assistant/questions/${qid}/reply`, act("coordinator", { reply })),
   dismiss: (qid: string) => post(`/api/assistant/questions/${qid}/dismiss`, act("coordinator")),

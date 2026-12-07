@@ -104,7 +104,7 @@ def complete_resource(student_id: str, module_id: str, body: Actor):
 @router.get("/students/{student_id}/board")
 def read_board(student_id: str):
     with db.connect() as conn:
-        return service.board(conn, student_id)
+        return service.board_view(conn, student_id)
 
 
 @router.post("/students/{student_id}/board/items", status_code=201)
@@ -140,6 +140,13 @@ def submit_evidence(student_id: str, body: EvidenceIn):
 def review_queue():
     with db.connect() as conn:
         return service.review_queue(conn)
+
+
+@router.get("/submissions")
+def list_submissions(status: str = ""):
+    """Every submission with its versions, board moves and reviews (reviewers see decided ones too)."""
+    with db.connect() as conn:
+        return service.submissions(conn, status)
 
 
 @router.get("/submissions/{evidence_id}")

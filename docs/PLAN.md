@@ -144,7 +144,9 @@ Open follow-ups for every team:
   reviewed evidence on profile v3); P04 → P07 (application, offer, confirmation, advisor). `npm run e2e`
 - [ ] `docs/demo-script.md`: click-by-click script for the final presentation
 - [x] `docs/data-dictionary.md` v4: one dictionary for all modules, handoffs and APIs
-- [ ] `scripts/demo.sh`: build frontend → uvicorn serves it → ngrok (adapt `legacy/p04-p05-coop/scripts/demo.sh`)
+- [x] `scripts/serve.sh` (planned as `demo.sh`, Team P6/P7): build the frontend, then one uvicorn process serves it,
+  with an optional free Cloudflare quick tunnel (`--tunnel`) for a public link. Also `--check`, `--lan`, `--reset`,
+  a systemd unit (`deploy/coop-platform.service`) and the guide `docs/hosting.md`.
 - [x] Accessibility pass: axe (WCAG 2.1 A/AA) on every page of every role at 375px in CI (`frontend/e2e/accessibility.spec.ts`);
   fixed label-in-name, contrast, sideways scrolling and keyboard access to scrolling tables. A manual screen-reader run is still worth doing
 - [ ] Merge `integration/bootstrap` into `main`; protect `main` (CI required)
@@ -163,8 +165,9 @@ All 19 stories were checked against their acceptance criteria in the combined ap
   - ⬜ **D-02 FAQ handoff:** the backlog says P01–P03 sent 9 answers with a Source column on 24 Nov. That file is
     not in any repo (waypoint's `faq_partner.js` is still empty), so the assistant uses the 8 older answers from
     `legacy/p01-p03-ipp/data/faq.txt`. Get the file and add it to `backend/app/seed/assistant/faq.json`.
-  - Small wording differences from the acceptance criteria: listings show "Pending review" (not "Submitted"),
-    and the assistant's unknown answer is not the exact "I don't know yet" phrase.
+  - Small wording differences from the acceptance criteria: listings show "Pending review" (not "Submitted").
+    The assistant's hand-over is deliberately warm instead of the exact "I don't know yet" phrase (Team P6/P7
+    decision, Sprint 4: see below). Rayan (P6/P7 PO) updates P6-01's wording in the backlog.
 - **The spreadsheet itself is out of date:** its "In combined app" column still says "screen planned" for rows that
   now have screens.
 
@@ -182,6 +185,21 @@ All 19 stories were checked against their acceptance criteria in the combined ap
     placed.
   - `LIVE_JOBS=off` keeps tests and CI offline.
 
+### Team P6/P7, Sprint 4 (6 Dec)
+- ✅ **Assistant key and limits:**
+  - The school's OpenRouter key is read on the server only, from a secrets file outside the repo
+    (`~/.config/coop-platform/secrets.env`).
+  - Model calls are capped per visitor and per day; `ASSISTANT_LLM=off` switches the model off.
+  - `/api/assistant/status` reports usage and never the key.
+- ✅ **Assistant answer rule (hybrid, leaning flexible):**
+  - An approved entry that fits is the answer, with its source and the approved text.
+  - Otherwise the model may give labelled general guidance.
+  - Policy topics no approved entry covers always go to the coordinator.
+  - Students see the coordinator's replies under "Your questions".
+  - Fixed: an approved pay answer is now used. Before, policy topics were always handed over, even when an
+    approved entry covered them.
+  - Fixed: two students asking the same question each get the reply.
+
 ## Definition of done (every task)
 
 - Code in the owning module; rules from the legacy source kept or a deliberate change noted in the PR
@@ -197,4 +215,6 @@ All 19 stories were checked against their acceptance criteria in the combined ap
 - Botpress chatbot: dropped in favour of the merged assistant. Confirm with P01–P03.
 - Assistant: P01–P03's approved answers on remote work and working abroad (FAQ-13, FAQ-14) now answer those
   questions, so they are no longer handed to the coordinator as waypoint did. Confirm both teams agree.
-- Final hosting: ngrok from one laptop, or a free host (Render/Fly) for the presentation?
+- Final hosting: Team P6/P7 proposes one Linux computer running `scripts/serve.sh --tunnel` (`docs/hosting.md`). The
+  assistant's key stays on that machine. Free hosts are a poor fit: Render's free tier sleeps after 15 minutes idle,
+  and its disk is wiped on restart, which loses the SQLite data. Confirm at Scrum of Scrums.

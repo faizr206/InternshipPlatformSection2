@@ -20,6 +20,8 @@ export interface StudentSummary {
 export interface DemoSettings {
   today: string; // ISO date
   scenario: Scenario;
+  /** false on a shared link (DEMO_CONTROLS=local/off): visitors can't reset the demo or move its clock. */
+  controls?: boolean;
 }
 
 export type StageStatus = "done" | "current" | "upcoming" | "blocked";
@@ -85,9 +87,16 @@ export interface AssistantAnswer {
   mode: "retrieval" | "llm";
   confident: boolean;
   kind?: "answer" | "handoff" | "refused" | "chat";
+  /** approved: rests on the cited approved entries; general: the model's general guidance, not a programme answer;
+   *  none: no answer content (a hand-over, a refusal or small talk). */
+  basis?: "approved" | "general" | "none";
   faq_id?: string | null;
+  faq_ids?: string[];
+  /** Set only when the question really was handed to the coordinator. */
   question_id?: string | null;
   guard?: string | null;
+  reason?: string;
+  model?: string | null;
   approved_text?: { faq_id: string; answer: string }[];
 }
 
