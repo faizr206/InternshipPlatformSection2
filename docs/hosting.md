@@ -123,6 +123,26 @@ free ngrok account:
 P04/P05's `legacy/p04-p05-coop/scripts/demo.sh` uses the same command. Before the first use, ngrok needs an
 account and `ngrok config add-authtoken <token>`.
 
+## Hosted link (Render, no computer to keep on)
+
+The repo also builds into one Docker container (`Dockerfile`), so a free host can run it without anyone's computer.
+On Render's free plan:
+
+1. Sign in at https://render.com with GitHub.
+2. **New → Web Service → Public Git Repository**, paste
+   `https://github.com/faizr206/InternshipPlatformSection2`, click **Connect**, choose the branch, keep
+   **Language: Docker** and **Instance type: Free**, then **Deploy Web Service**. (With admin rights on the repo,
+   **New → Blueprint** reads the same settings from `render.yaml`.)
+3. The first build takes about 5 minutes. The link is `https://<service name>.onrender.com`.
+
+- The container loads the fresh scenario on start (`DEMO_SCENARIO`), and anyone with the link can use the Demo
+  menu (`DEMO_CONTROLS=on`): fine for a team link, but one person's reset affects everyone.
+- The free service sleeps after 15 minutes without visitors; the next visit waits about a minute, and the data is
+  back to the fresh scenario. Open the link 1–2 minutes before a demo.
+- A service made from a public repository URL does not redeploy by itself: after new commits, click
+  **Manual Deploy → Deploy latest commit**.
+- Without `OPENROUTER_API_KEY` (add it under **Environment**, never in the repo) the assistant quotes approved answers.
+
 ## Limits and risks
 
 - **No login.** Anyone with the link can switch roles and act in the demo. Share the link only in the course
